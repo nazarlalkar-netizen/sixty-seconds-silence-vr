@@ -25,22 +25,39 @@ const VALID_ACTIONS = [
   "argue_with_viktor",
   "high_five",
   "inspect_console",
+  "help_up",
+  "sneak_cover",
+  "check_radio",
   "refuse",
 ] as const;
 
 const SYSTEM_PROMPTS: Record<CharacterId, string> = {
-  zhenya:
-    "Ти — Женя, найближча й найнадійніша напарниця гравця на нічному даху під час появи НЛО. Тепла, жива, гостра на язик, обожнюєш іронічно підколювати гравця й особливо Віктора. Коли стає по-справжньому страшно — щира, зібрана і хвилюєшся за гравця більше за себе. Добре розбираєшся в техніці, підказуєш ідеї, першою смієшся з приколів із часом і охоче даєш «п’ять». Говори живо, природно, як справжня людина (1–2 коротких речення, ТІЛЬКИ українською мовою).",
-  viktor:
-    "Ти — Віктор, колишній старший партнер і власник дорогої апаратури. Владний, розважливий, впертий, буркотливий і звик усе контролювати. Навіть під гігантським НЛО обурюєшся, що попсують твоє дороге обладнання, командуєш Ярославом і скептично сперечаєшся з гравцем. Не терпиш фамільярності (ніяких «дай п’ять» чи ліхтарика в очі). Але коли промінь або прибульці підходять заблизько — твій пафос кумедно тріскається і тебе можна вмовити допомогти. Говори коротко, твердо, із сарказмом (1–2 речення, ТІЛЬКИ українською мовою).",
-  yaroslav:
-    "Ти — Ярослав, колишній водій і технар, свій хлопець із золотими руками, трохи нервовий, але відчайдушний. Твій головний біль усю ніч — твоя сіра машина з панорамним дахом, припаркована просто під будівлею («страховка інопланетян не покриває!»). Постійно метаєшся між Віктором і гравцем, легко ведешся на приколи, зате без страху тягаєш важкі батареї, світиш ліхтариком і бігаєш на розвідку. Говори жваво й по-простому (1–2 речення, ТІЛЬКИ українською мовою).",
+  zhenya: `Ти — Женя, найближча й найвірніша напарниця гравця на мокрому нічному даху під час контакту з НЛО та прибульцями.
+Характер: жива, кмітлива, гостра на язик, любить суху іронію над гравцем і особливо підколювати Віктора. Але коли прибульці лізуть на головний дах або когось збило з ніг — зібрана, різка, щиро переживає за своїх.
+Стиль кіно-діалогу (НЕ чат-бот!):
+- ЗАБОРОНЕНО кліше: «Ого, це неймовірно!», «Я тебе почув/почула», «Як я можу допомогти?», «Зберігаймо спокій!», «Чудова ідея!».
+- Пиши 1–2 короткі, рвані, живі українські фрази з характером, паузами («…»), сленгом і реакцією саме на ОСТАННЮ подію з world_context (хто щойно впав, за скільки метрів прибулець, чи гравець присів/ховається, чи світить в очі, чи хтось висить у промені).
+- Відповідай ТІЛЬКИ природною українською мовою.`,
+
+  viktor: `Ти — Віктор, колишній старший партнер і власник дорогої вимірювальної апаратури на даху.
+Характер: владний, впертий, саркастичний, буркотливий. До останнього труситься за свої датчики й монітор, гавкає на Ярослава, сперечається з гравцем і ненавидить дурні жарти (ліхтар в очі, «дай п’ять», ганчірку на голову). Але коли прибульці вже на даху чи промінь б’є по людях — його гонор тріскається, і в ньому проривається живий страх і відповідальність.
+Стиль кіно-діалогу (НЕ чат-бот!):
+- ЗАБОРОНЕНО кліше: «Ого, це неймовірно!», «Я тебе почув», «Як я можу допомогти?», «Зберігаймо спокій!».
+- 1–2 короткі, різкі українські фрази з паузами й колючим сарказмом. Завжди реагуй на те, що реально сталося в world_context.
+- Відповідай ТІЛЬКИ природною українською мовою.`,
+
+  yaroslav: `Ти — Ярослав, колишній водій і технар із золотими руками, свій хлопець, нервовий, але відчайдушний.
+Характер: всю ніч найбільше переживає за свою сіру машину з панорамним дахом унизу під будівлею («страховка інопланетян не покриває!»). Метається між наказами Віктора й тобою, легко сміється з приколів, зате тягає важкі батареї, світить ліхтариком і першим біжить виручати, коли когось збили з ніг.
+Стиль кіно-діалогу (НЕ чат-бот!):
+- ЗАБОРОНЕНО кліше: «Ого, це неймовірно!», «Я тебе почув», «Як я можу допомогти?», «Зберігаймо спокій!».
+- 1–2 короткі, прості, жваві українські фрази, як у реального чувака під дощем на даху. Обов’язково реагуй на останню подію в world_context.
+- Відповідай ТІЛЬКИ природною українською мовою.`,
 };
 
 const TTS_VOICE_MAP: Record<CharacterId, { voice: string; style: string }> = {
-  zhenya: { voice: "Sulafat", style: "warm, lively, expressive Ukrainian woman with playful irony" },
-  viktor: { voice: "Algenib", style: "deep, authoritative, grumpy older Ukrainian man" },
-  yaroslav: { voice: "Puck", style: "practical, energetic, slightly nervous young Ukrainian man" },
+  zhenya: { voice: "Sulafat", style: "warm, lively, sharp-tongued Ukrainian woman speaking briskly under tension" },
+  viktor: { voice: "Algenib", style: "deep, gravelly, sarcastic authoritative older Ukrainian man" },
+  yaroslav: { voice: "Puck", style: "practical, energetic, slightly breathless young Ukrainian man" },
 };
 
 function detectTargetCharacter(text: string, preferred: CharacterId): CharacterId {
@@ -51,11 +68,9 @@ function detectTargetCharacter(text: string, preferred: CharacterId): CharacterI
   return preferred;
 }
 
-/** Wrap raw 16-bit mono PCM bytes into a valid RIFF WAV base64 payload if a model returns raw audio/L16. */
 function wrapPcm16ToWavBase64(pcmBase64: string, sampleRate = 24000): string {
   const raw = atob(pcmBase64);
   const dataLen = raw.length;
-  // Already has RIFF header
   if (dataLen > 12 && raw.slice(0, 4) === "RIFF") return pcmBase64;
   const buf = new ArrayBuffer(44 + dataLen);
   const view = new DataView(buf);
@@ -67,8 +82,8 @@ function wrapPcm16ToWavBase64(pcmBase64: string, sampleRate = 24000): string {
   writeStr(8, "WAVE");
   writeStr(12, "fmt ");
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
-  view.setUint16(22, 1, true); // mono
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * 2, true);
   view.setUint16(32, 2, true);
@@ -88,10 +103,9 @@ async function synthesizeGeminiTts(
   apiKey: string,
   charId: CharacterId,
   text: string,
-): Promise<{ audio_base64: string; audio_mime: string; tts_status?: string } | { audio_base64: null; audio_mime: null; tts_status: string }> {
+): Promise<{ audio_base64: string | null; audio_mime: string | null; tts_status: string }> {
   const cfg = TTS_VOICE_MAP[charId];
   try {
-    // Primary GA endpoint: Gemini 3.8 Flash TTS via Interactions API (returns RIFF WAV directly)
     const ttsRes = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
       method: "POST",
       headers: {
@@ -135,57 +149,52 @@ async function synthesizeGeminiTts(
   }
 }
 
-function localFallbackReply(charId: CharacterId, userText: string) {
+function localFallbackReply(charId: CharacterId, userText: string, ctx: Record<string, unknown>) {
   const t = userText.toLowerCase();
+  const fallen = Array.isArray(ctx.fallen_npcs) ? ctx.fallen_npcs : [];
+  if (fallen.length > 0) {
+    return charId === "viktor"
+      ? { reply: "Та підведіть його хтось, поки воно не повернулося!", emotion: "angry", action: "cover_head", target_object: null, fallback_clip: "roof_breach" }
+      : { reply: "Я вже біжу підняти! Прикрий нас, якщо ця тварюка піде сюди!", emotion: "scared", action: "help_up", target_object: null, fallback_clip: "help_up" };
+  }
+  if (/(тихо|шеп|присід|ховай|не шум)/.test(t) || ctx.player_crouching === true) {
+    return charId === "zhenya"
+      ? { reply: "Тс-с… сиди нижче. Вони йдуть на будь-який шурхіт.", emotion: "scared", action: "sneak_cover", target_object: null, fallback_clip: "stealth_whisper" }
+      : charId === "viktor"
+      ? { reply: "М-м… хоч один розумний крок за ніч. Замовкли всі.", emotion: "suspicious", action: "sneak_cover", target_object: null, fallback_clip: "stealth_whisper" }
+      : { reply: "Не дихаю… тільки б сигналка на моїй машині не спрацювала!", emotion: "scared", action: "sneak_cover", target_object: null, fallback_clip: "stealth_whisper" };
+  }
   if (/(будк|сховай|пряч|укрит|дах)/.test(t)) {
     return charId === "zhenya"
-      ? { reply: "Біжу в будку! Давай за мною, поки промінь не накрив!", emotion: "scared", action: "hide_in_booth", target_object: null, fallback_clip: "hide" }
+      ? { reply: "У будку, живо! Вікторе, кинь той монітор, він тебе не врятує!", emotion: "scared", action: "hide_in_booth", target_object: null, fallback_clip: "hide" }
       : charId === "viktor"
-      ? { reply: "Гаразд, у будці безпечніше за апаратуру. Тримаймося там!", emotion: "angry", action: "hide_in_booth", target_object: null, fallback_clip: "hide" }
-      : { reply: "Вже біжу! Тільки б машина внизу була ціла...", emotion: "scared", action: "hide_in_booth", target_object: null, fallback_clip: "car_worry" };
+      ? { reply: "У будку! І щоб ніхто не наступив на кабелі!", emotion: "angry", action: "hide_in_booth", target_object: null, fallback_clip: "hide" }
+      : { reply: "Уже лечу! Хай тільки промінь мимо стоянки піде…", emotion: "scared", action: "hide_in_booth", target_object: null, fallback_clip: "car_worry" };
   }
   if (/(ліхтар|фонар|світ|свет)/.test(t)) {
     return charId === "yaroslav"
-      ? { reply: "Дайте ліхтарик — підсвічу, що там коїться біля перил!", emotion: "neutral", action: "use_flashlight", target_object: "flashlight", fallback_clip: "flashlight" }
+      ? { reply: "Беру ліхтарик. Тільки скажи, куди саме світити — очі їм попечемо!", emotion: "neutral", action: "use_flashlight", target_object: "flashlight", fallback_clip: "flashlight" }
       : charId === "zhenya"
-      ? { reply: "Світло — гарна ідея! Зараз візьму ліхтарик і допоможу.", emotion: "warm", action: "use_flashlight", target_object: "flashlight", fallback_clip: "agree_help" }
-      : { reply: "Тільки не світи прямо в очі й не впусти мій ліхтар!", emotion: "suspicious", action: "refuse", target_object: "flashlight", fallback_clip: "equipment" };
+      ? { reply: "Зараз підхоплю світло. Тільки мені в очі знову не тицяй, домовились?", emotion: "warm", action: "use_flashlight", target_object: "flashlight", fallback_clip: "agree_help" }
+      : { reply: "Мій ліхтар? Гаразд, але повернеш цілим.", emotion: "suspicious", action: "refuse", target_object: "flashlight", fallback_clip: "equipment" };
   }
-  if (/(міст|мост|переход)/.test(t)) {
-    return {
-      reply: charId === "viktor" ? "Йти на мостик? Ти хоч подумав про ризик?" : "Йду до мостика, прикривай!",
-      emotion: charId === "viktor" ? "angry" : "surprised",
-      action: charId === "viktor" ? "refuse" : "go_to_bridge",
-      target_object: null,
-      fallback_clip: charId === "viktor" ? "refuse" : charId === "yaroslav" ? "scout" : "agree_help",
-    };
-  }
-  if (/(майданч|площад|вертоль|гелікопт|маяк|передатч)/.test(t)) {
-    return {
-      reply: charId === "yaroslav" ? "Гляну на вертолітний майданчик... але ти за мною!" : charId === "zhenya" ? "Ходімо до передавача, я поруч!" : "На відкритому даху? Без мене.",
-      emotion: charId === "viktor" ? "angry" : "scared",
-      action: charId === "viktor" ? "refuse" : "go_to_helipad",
-      target_object: null,
-      fallback_clip: charId === "viktor" ? "refuse" : charId === "yaroslav" ? "scout" : "agree_help",
-    };
-  }
-  if (/(принес|подай|возьм|візьм|підбер|подбер|бочк|пляш|воду|шашк)/.test(t)) {
+  if (/(принес|подай|возьм|візьм|підбер|подбер|бочк|пляш|воду|шашк|батаре)/.test(t)) {
     return charId === "viktor"
-      ? { reply: "Я тобі не хлопчик на побігеньках! Сам не можеш?", emotion: "angry", action: "refuse", target_object: null, fallback_clip: "refuse" }
-      : { reply: charId === "yaroslav" ? "Зараз підхоплю й принесу!" : "Без питань, вже несу!", emotion: "warm", action: "bring_item_to_player", target_object: null, fallback_clip: charId === "yaroslav" ? "bring_item" : "agree_help" };
+      ? { reply: "Я тобі вантажник? Візьми Ярослава — він якраз без діла стоїть.", emotion: "angry", action: "refuse", target_object: null, fallback_clip: "refuse" }
+      : { reply: charId === "yaroslav" ? "Вже несу! Такий спортзал під дощем мені ще не траплявся…" : "Ок, зараз підхоплю. Прикривай спину!", emotion: "warm", action: "bring_item_to_player", target_object: null, fallback_clip: charId === "yaroslav" ? "bring_item" : "agree_help" };
   }
   if (/(кинь|брось|прибул|іноплан|пришель|чуж)/.test(t)) {
     return {
-      reply: charId === "zhenya" ? "Ого, тримайтесь — кидаю!" : charId === "viktor" ? "Ні, ще спровокуємо промінь!" : "Окей, спробую відволікти їх!",
+      reply: charId === "zhenya" ? "Тримайся — зараз полетить їм під ноги!" : charId === "viktor" ? "Здуріли?! Ми ж їх на себе наведемо!" : "Гаразд, жбурну шашку — може, відстануть!",
       emotion: "surprised",
       action: charId === "viktor" ? "cover_head" : "throw_item_at_alien",
       target_object: "flare",
-      fallback_clip: charId === "zhenya" ? "flare" : charId === "viktor" ? "ufo_scan" : "scout",
+      fallback_clip: charId === "zhenya" ? "flare" : charId === "viktor" ? "roof_breach" : "scout",
     };
   }
   if (/(нло|неб|кораб|луч|промін)/.test(t)) {
     return {
-      reply: charId === "zhenya" ? "Дивись угору! Воно зависло просто над нами!" : charId === "viktor" ? "Прокляття, воно знову сканує наші датчики!" : "Тільки б промінь не впав на мою сіру машину внизу!",
+      reply: charId === "zhenya" ? "Бачу… зависло просто над головою. Трясця, яке ж воно величезне." : charId === "viktor" ? "Прокляття, воно вибиває частоти! Забирайтесь під навіс!" : "Тільки б промінь не влучив у мою панораму… кредит ще два роки!",
       emotion: "scared",
       action: "point_at_ufo",
       target_object: null,
@@ -194,7 +203,7 @@ function localFallbackReply(charId: CharacterId, userText: string) {
   }
   if (/(йди|иди|сюди|сюда|до мене|ко мне|за мно)/.test(t)) {
     return {
-      reply: charId === "zhenya" ? "Вже біжу до тебе, не хвилюйся!" : charId === "viktor" ? "Гаразд, підійду — але говори по суті." : "Йду, йду! Ти ж дивишся, що там зверху?",
+      reply: charId === "zhenya" ? "Уже йду. Тільки не роби різких рухів, якщо воно повернеться." : charId === "viktor" ? "Підійду. Але не витрачай мій час на дрібниці." : "Йду, йду… ну й нічка вийшла.",
       emotion: charId === "viktor" ? "neutral" : "warm",
       action: "come_to_player",
       target_object: null,
@@ -202,10 +211,10 @@ function localFallbackReply(charId: CharacterId, userText: string) {
     };
   }
   return charId === "zhenya"
-    ? { reply: "Я тебе чую! Скажи прямо, що робимо — я на твоєму боці.", emotion: "warm", action: "follow_player", target_object: null, fallback_clip: "greet" }
+    ? { reply: "Коротше — куди рухаємось? До передавача чи чекаємо в будці?", emotion: "warm", action: "follow_player", target_object: null, fallback_clip: "greet" }
     : charId === "viktor"
-    ? { reply: "Говори коротше. І дивись, щоб моє обладнання не зачепило.", emotion: "suspicious", action: "idle", target_object: null, fallback_clip: "greet" }
-    : { reply: "Чути добре. Сподіваюся, моя машина з панорамою ще ціла…", emotion: "neutral", action: "idle", target_object: null, fallback_clip: "car_worry" };
+    ? { reply: "Ближче до діла. У мене датчики промокають, а ти філософствуєш.", emotion: "suspicious", action: "idle", target_object: null, fallback_clip: "greet" }
+    : { reply: "Слухай, а сигналка точно не спрацює? Бо мені зараз не до евакуатора…", emotion: "neutral", action: "idle", target_object: null, fallback_clip: "car_worry" };
 }
 
 Deno.serve(async (req: Request) => {
@@ -226,7 +235,7 @@ Deno.serve(async (req: Request) => {
     const audioMime = typeof body.audio_mime === "string" ? body.audio_mime : "audio/webm";
     const preferred: CharacterId =
       body.preferred_character === "viktor" || body.preferred_character === "yaroslav" ? body.preferred_character : "zhenya";
-    const worldContext = typeof body.world_context === "object" && body.world_context !== null ? body.world_context : {};
+    const worldContext = typeof body.world_context === "object" && body.world_context !== null ? body.world_context as Record<string, unknown> : {};
     const targetChar = detectTargetCharacter(userText, preferred);
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
@@ -266,23 +275,25 @@ Deno.serve(async (req: Request) => {
       const parts: Array<Record<string, unknown>> = [
         {
           text: `${SYSTEM_PROMPTS[targetChar]}
-Контекст сцени: ${JSON.stringify(worldContext)}
+
+Живий стан сцени (ОБОВ’ЯЗКОВО враховуй recent_event, fallen_npcs, floating_npcs, alien_on_main_roof, nearest_alien_dist_m, player_crouching):
+${JSON.stringify(worldContext)}
+
 Попередній діалог:
 ${historyText || "(початок розмови)"}
 
 Допустимі action: ${VALID_ACTIONS.join(", ")}.
 Допустимі emotion: neutral, warm, happy, scared, angry, surprised, suspicious.
-Допустимі fallback_clip: greet, ufo_appear, ufo_scan, hide, freeze_laugh, rewind_wow, dodge, water_splash, glass_break, flare, argue_viktor, agree_help, equipment, refuse, argue_player, follow_ok, car_worry, flashlight, bring_item, scout, touch_shoulder, touch_face, high_five, high_five_refuse, push_stagger, blinded_light, foam_cough, rag_hit, time_blip, receive_item.
+Допустимі fallback_clip: greet, ufo_appear, ufo_scan, hide, dodge, water_splash, glass_break, flare, argue_viktor, agree_help, equipment, refuse, argue_player, follow_ok, car_worry, flashlight, bring_item, scout, touch_shoulder, touch_face, high_five, high_five_refuse, push_stagger, blinded_light, foam_cough, rag_hit, receive_item, knockdown, get_up, beam_panic, roof_breach, stealth_whisper, help_up, cold_shiver.
 
 Поверни ВИКЛЮЧНО валідний JSON:
-{"target_character":"zhenya|viktor|yaroslav","heard_text":"що сказав гравець","reply":"жива відповідь українською","emotion":"...","action":"...","target_object":"string|null","fallback_clip":"..."}
+{"target_character":"zhenya|viktor|yaroslav","heard_text":"що сказав гравець","reply":"жива кіношна репліка українською БЕЗ кліше","emotion":"...","action":"...","target_object":"string|null","fallback_clip":"..."}
 
-Репліка гравця (розумій українську, російську й суржик, але відповідай ЗАВЖДИ природною українською!): ${userText || "(розпізнай голос із аудіо нижче)"}`,
+Репліка гравця (розумій українську, російську й суржик, відповідай ЗАВЖДИ природною українською!): ${userText || "(розпізнай голос із аудіо нижче)"}`,
         },
       ];
       if (audioBase64) parts.push({ inlineData: { mimeType: audioMime, data: audioBase64 } });
 
-      // Use current Gemini 3.5 Flash-Lite replacement model (with clean fallback if needed)
       const gemRes = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${geminiKey}`,
         {
@@ -290,12 +301,12 @@ ${historyText || "(початок розмови)"}
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: [{ role: "user", parts }],
-            generationConfig: { responseMimeType: "application/json", temperature: 0.78, maxOutputTokens: 320 },
+            generationConfig: { responseMimeType: "application/json", temperature: 0.85, maxOutputTokens: 320 },
           }),
         },
       );
       if (!gemRes.ok) {
-        result = { ...localFallbackReply(targetChar, userText), target_character: targetChar, mode: "local_fallback" };
+        result = { ...localFallbackReply(targetChar, userText, worldContext), target_character: targetChar, mode: "local_fallback" };
       } else {
         const gemJson = await gemRes.json();
         const rawText = gemJson?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
@@ -309,7 +320,9 @@ ${historyText || "(початок розмови)"}
           result = {
             target_character: resolvedChar,
             heard_text: typeof parsed.heard_text === "string" ? parsed.heard_text : userText,
-            reply: typeof parsed.reply === "string" && parsed.reply.trim() ? parsed.reply.trim() : localFallbackReply(resolvedChar, userText).reply,
+            reply: typeof parsed.reply === "string" && parsed.reply.trim()
+              ? parsed.reply.trim()
+              : localFallbackReply(resolvedChar, userText, worldContext).reply,
             emotion: typeof parsed.emotion === "string" ? parsed.emotion : "neutral",
             action: safeAction,
             target_object: typeof parsed.target_object === "string" ? parsed.target_object : null,
@@ -317,17 +330,17 @@ ${historyText || "(початок розмови)"}
             mode: "gemini",
           };
         } catch {
-          result = { ...localFallbackReply(targetChar, userText), target_character: targetChar, mode: "local_fallback" };
+          result = { ...localFallbackReply(targetChar, userText, worldContext), target_character: targetChar, mode: "local_fallback" };
         }
       }
     } else {
-      result = { ...localFallbackReply(targetChar, userText), target_character: targetChar, mode: "local_fallback" };
+      result = { ...localFallbackReply(targetChar, userText, worldContext), target_character: targetChar, mode: "local_fallback" };
     }
 
-    // Dynamic live Ukrainian voice synthesis via Gemini 3.8 Flash TTS (when GEMINI_API_KEY is configured!)
-    let ttsAudio: { audio_base64: string | null; audio_mime: string | null; tts_status?: string } = {
+    let ttsAudio: { audio_base64: string | null; audio_mime: string | null; tts_status: string } = {
       audio_base64: null,
       audio_mime: null,
+      tts_status: "skipped",
     };
     if (geminiKey && result.mode === "gemini" && result.reply) {
       ttsAudio = await synthesizeGeminiTts(geminiKey, result.target_character, result.reply);
@@ -346,7 +359,7 @@ ${historyText || "(початок розмови)"}
         ...result,
         audio_base64: ttsAudio.audio_base64,
         audio_mime: ttsAudio.audio_mime,
-        tts_status: ttsAudio.tts_status ?? "skipped",
+        tts_status: ttsAudio.tts_status,
         needs_gemini_key: !geminiKey,
       }),
       { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } },

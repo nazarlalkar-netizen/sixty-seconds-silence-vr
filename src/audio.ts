@@ -1,12 +1,10 @@
-import type { PropKind, TimeMode, WeatherMode } from './types';
+import type { PropKind, WeatherMode } from './types';
 
 function createSoftClipper(ctx: AudioContext): WaveShaperNode {
   const shaper = ctx.createWaveShaper();
   const samples = 1024;
   const curve = new Float32Array(samples);
-  for (let i = 0; i < samples; i++) {
-    curve[i] = Math.tanh(((i * 2) / samples - 1) * 1.45);
-  }
+  for (let i = 0; i < samples; i++) curve[i] = Math.tanh(((i * 2) / samples - 1) * 1.45);
   shaper.curve = curve;
   shaper.oversample = '2x';
   return shaper;
@@ -18,13 +16,15 @@ function createHallImpulse(ctx: AudioContext, durationSec: number, decay: number
   const buf = ctx.createBuffer(2, len, rate);
   for (let ch = 0; ch < 2; ch++) {
     const d = buf.getChannelData(ch);
-    for (let i = 0; i < len; i++) {
-      d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay) * 0.58;
-    }
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay) * 0.58;
   }
   return buf;
 }
 
+/**
+ * Pure thriller Web Audio engine (no stopwatch ticking, no rewind sweeps!).
+ * Rain, distant thunder, Hans Zimmer–inspired dark D minor organ/brass, UFO hum & Audio Ducking.
+ */
 export class SilenceAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -39,13 +39,10 @@ export class SilenceAudioEngine {
   private unlocked = false;
   private muted = false;
   private ducked = false;
-  private currentMode: TimeMode = 'frozen';
   private weather: WeatherMode = 'storm';
-  private tickAcc = 0;
-  private tickParity = false;
   private pulsePhase = 0;
   private ufoPulseLevel = 0.25;
-  private tensionBoost = 0;
+  private tensionBoost = 0.25;
 
   public unlock(): void {
     if (!this.ctx) {
@@ -56,7 +53,7 @@ export class SilenceAudioEngine {
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
     this.unlocked = true;
-    this.updateMix(this.currentMode, 0.3);
+    this.applyTensionMix(0.45);
   }
 
   public isMuted(): boolean {
@@ -70,30 +67,35 @@ export class SilenceAudioEngine {
     }
   }
 
-  /** Smoothly duck background ambience (rain, thunder, UFO hum, organ) by ~62% while a character speaks. */
   public setSpeechDucking(ducked: boolean): void {
     this.ducked = ducked;
     if (this.ambienceBus && this.ctx) {
-      const target = ducked ? 0.38 : 1.0;
-      const tau = ducked ? 0.14 : 0.42;
-      this.ambienceBus.gain.setTargetAtTime(target, this.ctx.currentTime, tau);
+      this.ambienceBus.gain.setTargetAtTime(ducked ? 0.36 : 1.0, this.ctx.currentTime, ducked ? 0.14 : 0.42);
     }
   }
 
   public setWeather(w: WeatherMode): void {
     this.weather = w;
     if (this.rainGain && this.ctx) {
-      const target = w === 'storm' && this.currentMode !== 'frozen' ? 0.14 : 0.02;
-      this.rainGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.4);
+      this.rainGain.gain.setTargetAtTime(w === 'storm' ? 0.14 : 0.015, this.ctx.currentTime, 0.4);
     }
   }
 
   public setStoryTension(t: number): void {
     this.tensionBoost = Math.max(0, Math.min(1, t));
+    if (this.unlocked) this.applyTensionMix(0.75);
   }
 
   public getUfoPulseLevel(): number {
     return this.ufoPulseLevel;
+  }
+
+  private applyTensionMix(ramp: number): void {
+    if (!this.ctx || !this.organFilter || !this.organGain || !this.rainGain) return;
+    const now = this.ctx.currentTime;
+    this.organFilter.frequency.setTargetAtTime(220 + this.tensionBoost * 980, now, ramp);
+    this.organGain.gain.setTargetAtTime(0.11 + this.tensionBoost * 0.24, now, ramp);
+    this.rainGain.gain.setTargetAtTime(this.weather === 'storm' ? 0.14 : 0.015, now, 0.4);
   }
 
   private buildGraph(ctx: AudioContext): void {
@@ -106,20 +108,17 @@ export class SilenceAudioEngine {
     comp.connect(ctx.destination);
     this.masterGain = master;
 
-    // Unified duckable ambience bus (rain, thunder, UFO hum, organ & reverb!)
     const ambienceBus = ctx.createGain();
-    ambienceBus.gain.value = this.ducked ? 0.38 : 1.0;
+    ambienceBus.gain.value = this.ducked ? 0.36 : 1.0;
     ambienceBus.connect(master);
     this.ambienceBus = ambienceBus;
 
-    // Shared noise buffer for rain, stopwatch, radio static & impacts
     const nLen = Math.floor(ctx.sampleRate * 2.0);
     const nBuf = ctx.createBuffer(1, nLen, ctx.sampleRate);
     const nData = nBuf.getChannelData(0);
     for (let i = 0; i < nLen; i++) nData[i] = Math.random() * 2 - 1;
     this.noiseBuffer = nBuf;
 
-    // Looping atmospheric night rain bed (bandpass-filtered pink-ish hiss)
     const rainSrc = ctx.createBufferSource();
     rainSrc.buffer = nBuf;
     rainSrc.loop = true;
@@ -128,14 +127,13 @@ export class SilenceAudioEngine {
     rainFilt.frequency.value = 1150;
     rainFilt.Q.value = 0.55;
     const rainGain = ctx.createGain();
-    rainGain.gain.value = 0.02;
+    rainGain.gain.value = 0.12;
     rainSrc.connect(rainFilt);
     rainFilt.connect(rainGain);
     rainGain.connect(ambienceBus);
     rainSrc.start();
     this.rainGain = rainGain;
 
-    // Procedural hall reverb
     const reverb = ctx.createConvolver();
     reverb.buffer = createHallImpulse(ctx, 2.8, 2.3);
     const revG = ctx.createGain();
@@ -143,13 +141,12 @@ export class SilenceAudioEngine {
     reverb.connect(revG);
     revG.connect(ambienceBus);
 
-    // Hans Zimmer–inspired dark D minor organ/brass stack
     const organFilt = ctx.createBiquadFilter();
     organFilt.type = 'lowpass';
-    organFilt.frequency.value = 180;
+    organFilt.frequency.value = 240;
     organFilt.Q.value = 1.5;
     const organGain = ctx.createGain();
-    organGain.gain.value = 0.09;
+    organGain.gain.value = 0.12;
     organFilt.connect(createSoftClipper(ctx));
     organFilt.connect(organGain);
     organGain.connect(ambienceBus);
@@ -175,7 +172,6 @@ export class SilenceAudioEngine {
     this.organFilter = organFilt;
     this.organGain = organGain;
 
-    // Realistic eerie UFO low-frequency hum
     const ufoOsc = ctx.createOscillator();
     ufoOsc.type = 'sine';
     ufoOsc.frequency.value = 41.2;
@@ -192,85 +188,22 @@ export class SilenceAudioEngine {
     this.ufoGain = ufoGain;
   }
 
-  public setTimeMode(mode: TimeMode): void {
-    if (mode === this.currentMode) return;
-    this.currentMode = mode;
-    this.tickAcc = 0;
-    this.updateMix(mode, mode === 'running' ? 0.6 : 0.35);
-    if (this.unlocked && this.ctx) {
-      if (mode === 'running') this.playBraam();
-      else if (mode === 'rewinding') this.playSweep(140, 620, 0.45);
-      else this.playSweep(480, 65, 0.28);
-    }
-  }
-
-  private updateMix(mode: TimeMode, ramp: number): void {
-    if (!this.ctx || !this.organFilter || !this.organGain || !this.rainGain) return;
-    const now = this.ctx.currentTime;
-    const targetFilt = mode === 'running' ? 520 + this.tensionBoost * 780 : mode === 'rewinding' ? 420 : 155;
-    const targetGain = mode === 'running' ? 0.18 + this.tensionBoost * 0.2 : mode === 'rewinding' ? 0.18 : 0.08;
-    this.organFilter.frequency.setTargetAtTime(targetFilt, now, ramp);
-    this.organGain.gain.setTargetAtTime(targetGain, now, ramp);
-    const rainTarget = this.weather === 'storm' && mode === 'running' ? 0.14 : this.weather === 'storm' ? 0.02 : 0;
-    this.rainGain.gain.setTargetAtTime(rainTarget, now, 0.3);
-  }
-
-  public update(delta: number, remainingTime: number, ufoProximity = 0.3): void {
-    this.pulsePhase += delta * (this.currentMode === 'running' ? 2.2 : 1.5);
+  public update(delta: number, ufoProximity = 0.3): void {
+    this.pulsePhase += delta * 2.1;
     const basePulse = Math.pow(0.5 + 0.5 * Math.sin(this.pulsePhase), 1.8);
     this.ufoPulseLevel = Math.min(1, Math.max(0.08, basePulse * (0.45 + ufoProximity * 0.65)));
 
     if (!this.unlocked || !this.ctx) return;
     const now = this.ctx.currentTime;
-
     if (this.ufoGain && this.ufoOscLow) {
       const targetVol = (0.08 + ufoProximity * 0.28) * (0.5 + this.ufoPulseLevel * 0.7);
       this.ufoGain.gain.setTargetAtTime(targetVol, now, 0.12);
       this.ufoOscLow.frequency.setTargetAtTime(34 + this.ufoPulseLevel * 9 + ufoProximity * 8, now, 0.12);
     }
-
-    this.tickAcc += delta;
-    if (this.currentMode === 'running') {
-      const interval = remainingTime < 10 ? 0.5 : 1.0;
-      if (this.tickAcc >= interval) {
-        this.tickAcc -= interval;
-        this.playTick(this.tickParity, remainingTime < 10 ? 0.52 : 0.34);
-        this.tickParity = !this.tickParity;
-      }
-    } else if (this.currentMode === 'rewinding') {
-      if (this.tickAcc >= 0.12) {
-        this.tickAcc = 0;
-        this.playTick(this.tickParity, 0.2);
-        this.tickParity = !this.tickParity;
-      }
-    } else if (this.tickAcc >= 2.2) {
-      this.tickAcc = 0;
-      this.playTick(this.tickParity, 0.08);
-      this.tickParity = !this.tickParity;
-    }
   }
 
-  private playTick(high: boolean, vol: number): void {
-    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const f = this.ctx.createBiquadFilter();
-    f.type = 'bandpass';
-    f.frequency.value = high ? 2500 : 1850;
-    f.Q.value = 5.5;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(vol, now + 0.002);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
-    src.connect(f);
-    f.connect(g);
-    g.connect(this.masterGain);
-    src.start(now, Math.random() * 0.5, 0.05);
-  }
-
-  private playBraam(): void {
-    if (!this.ctx || !this.masterGain) return;
+  public playBraam(): void {
+    if (!this.unlocked || !this.ctx || !this.ambienceBus) return;
     const now = this.ctx.currentTime;
     for (const freq of [73.42, 74.1]) {
       const osc = this.ctx.createOscillator();
@@ -279,28 +212,28 @@ export class SilenceAudioEngine {
       const filt = this.ctx.createBiquadFilter();
       filt.type = 'lowpass';
       filt.frequency.setValueAtTime(1180, now);
-      filt.frequency.exponentialRampToValueAtTime(160, now + 1.3);
+      filt.frequency.exponentialRampToValueAtTime(160, now + 1.4);
       const env = this.ctx.createGain();
       env.gain.setValueAtTime(0.001, now);
       env.gain.linearRampToValueAtTime(0.24, now + 0.03);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + 1.35);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 1.45);
       osc.connect(filt);
       filt.connect(env);
-      env.connect(this.masterGain);
+      env.connect(this.ambienceBus);
       osc.start(now);
-      osc.stop(now + 1.4);
+      osc.stop(now + 1.5);
     }
   }
 
   private playSweep(fromHz: number, toHz: number, dur: number): void {
-    if (!this.ctx || !this.masterGain) return;
+    if (!this.unlocked || !this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(fromHz, now);
     osc.frequency.exponentialRampToValueAtTime(toHz, now + dur);
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.16, now);
+    g.gain.setValueAtTime(0.15, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + dur + 0.05);
     osc.connect(g);
     g.connect(this.masterGain);
@@ -319,13 +252,10 @@ export class SilenceAudioEngine {
     f.Q.value = 2.6;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.22, now + 0.04);
-    g.gain.linearRampToValueAtTime(0.08, now + 0.25);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
-    src.connect(f);
-    f.connect(g);
-    g.connect(this.masterGain);
-    src.start(now, Math.random() * 0.4, 0.7);
+    g.gain.linearRampToValueAtTime(0.2, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.6);
+    src.connect(f); f.connect(g); g.connect(this.masterGain);
+    src.start(now, Math.random() * 0.4, 0.65);
     this.playSweep(1420, 1420, 0.07);
   }
 
@@ -339,15 +269,9 @@ export class SilenceAudioEngine {
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.11, now);
       g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22 + Math.random() * 0.14);
-      osc.connect(g);
-      g.connect(this.masterGain);
-      osc.start(now);
-      osc.stop(now + 0.38);
+      osc.connect(g); g.connect(this.masterGain);
+      osc.start(now); osc.stop(now + 0.38);
     }
-  }
-
-  public playChronoOpen(): void {
-    this.playSweep(680, 95, 0.75);
   }
 
   public playThunder(): void {
@@ -363,16 +287,13 @@ export class SilenceAudioEngine {
     g.gain.setValueAtTime(0.001, now);
     g.gain.linearRampToValueAtTime(0.42, now + 0.14);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 2.8);
-    src.connect(filt);
-    filt.connect(g);
-    g.connect(this.ambienceBus ?? this.masterGain);
+    src.connect(filt); filt.connect(g); g.connect(this.ambienceBus ?? this.masterGain);
     src.start(now, Math.random() * 0.2, 1.8);
   }
 
   public playHighFiveSlap(): void {
     if (!this.unlocked || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
-    // Crisp high-mid clap transient
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const bp = this.ctx.createBiquadFilter();
@@ -383,15 +304,12 @@ export class SilenceAudioEngine {
     g.gain.setValueAtTime(0.001, now);
     g.gain.linearRampToValueAtTime(0.45, now + 0.004);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(this.masterGain);
+    src.connect(bp); bp.connect(g); g.connect(this.masterGain);
     src.start(now, Math.random() * 0.3, 0.1);
     this.playSweep(320, 120, 0.06);
   }
 
   public playTouchThud(): void {
-    if (!this.unlocked || !this.ctx || !this.masterGain) return;
     this.playSweep(180, 72, 0.08);
   }
 
@@ -409,9 +327,7 @@ export class SilenceAudioEngine {
     g.gain.setValueAtTime(0.001, now);
     g.gain.linearRampToValueAtTime(0.24, now + 0.05);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(this.masterGain);
+    src.connect(bp); bp.connect(g); g.connect(this.masterGain);
     src.start(now, Math.random() * 0.25, 0.55);
   }
 
@@ -426,18 +342,12 @@ export class SilenceAudioEngine {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.09, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
-    src.connect(f);
-    f.connect(g);
-    g.connect(this.masterGain);
+    src.connect(f); f.connect(g); g.connect(this.masterGain);
     src.start(now, Math.random() * 0.3, 0.09);
   }
 
   public playUiClick(accent = false): void {
     this.playSweep(accent ? 760 : 540, accent ? 1120 : 380, 0.07);
-  }
-
-  public playThawShimmer(): void {
-    this.playSweep(620, 960, 0.14);
   }
 
   public playImpact(kind: PropKind | 'shard', speed: number): void {
@@ -456,9 +366,7 @@ export class SilenceAudioEngine {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(vol, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
-    src.connect(f);
-    f.connect(g);
-    g.connect(this.masterGain);
+    src.connect(f); f.connect(g); g.connect(this.masterGain);
     src.start(now, Math.random() * 0.2, 0.16);
   }
 

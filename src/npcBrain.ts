@@ -16,6 +16,9 @@ export type NpcAction =
   | 'argue_with_viktor'
   | 'high_five'
   | 'inspect_console'
+  | 'help_up'
+  | 'sneak_cover'
+  | 'check_radio'
   | 'refuse';
 
 export type NpcEmotion = 'neutral' | 'warm' | 'happy' | 'scared' | 'angry' | 'surprised' | 'suspicious';

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ProceduralTextures } from './textures';
-import type { StaticBoxColliderDef, TimeMode, WalkableZone } from './types';
+import type { StaticBoxColliderDef, WalkableZone } from './types';
 
 export interface EnvironmentHandle {
   group: THREE.Group;
@@ -14,7 +15,7 @@ export interface EnvironmentHandle {
   envMap: THREE.Texture;
   sampleGroundHeight: (x: number, z: number) => number;
   isPositionBlocked: (x: number, z: number, radius: number) => boolean;
-  update: (elapsed: number, simDelta: number, timeMode: TimeMode, ufoPulse: number) => void;
+  update: (elapsed: number, simDelta: number, ufoPulse: number) => void;
   dispose: () => void;
 }
 
@@ -218,6 +219,29 @@ export function createEnvironment(
     metalness: 0.2,
   });
 
+  const mergedBuckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; castShadow: boolean; receiveShadow: boolean }>();
+  const pushStaticGeo = (
+    geo: THREE.BufferGeometry,
+    x: number,
+    y: number,
+    z: number,
+    mat: THREE.Material,
+    castShadow = true,
+    receiveShadow = true,
+  ) => {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    g.translate(x, y, z);
+    let bucket = mergedBuckets.get(mat);
+    if (!bucket) {
+      bucket = { geos: [], castShadow: false, receiveShadow: false };
+      mergedBuckets.set(mat, bucket);
+    }
+    bucket.geos.push(g);
+    if (castShadow) bucket.castShadow = true;
+    if (receiveShadow) bucket.receiveShadow = true;
+    geo.dispose();
+  };
+
   const addSolidBox = (
     x: number,
     y: number,
@@ -228,24 +252,23 @@ export function createEnvironment(
     mat: THREE.Material,
     blockWalk = true,
     castShadow = true,
-  ): THREE.Mesh => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
-    m.position.set(x, y, z);
-    m.castShadow = castShadow;
-    m.receiveShadow = true;
-    group.add(m);
+  ) => {
+    pushStaticGeo(new THREE.BoxGeometry(sx, sy, sz), x, y, z, mat, castShadow, true);
     staticColliders.push({ center: [x, y, z], halfExtents: [sx / 2, sy / 2, sz / 2] });
     if (blockWalk) {
       blockingBoxes2D.push({ minX: x - sx / 2, maxX: x + sx / 2, minZ: z - sz / 2, maxZ: z + sz / 2 });
     }
-    return m;
   };
+
+  // Baked subtle AO darkening strips along shack floor-wall seams for grounded photorealism!
+  const aoMat = new THREE.MeshBasicMaterial({ color: '#040609', transparent: true, opacity: 0.48, depthWrite: false });
+  pushStaticGeo(new THREE.PlaneGeometry(5.6, 0.55).rotateX(-Math.PI / 2), 4.9, 0.055, 7.12, aoMat, false, false);
+  pushStaticGeo(new THREE.PlaneGeometry(5.6, 0.55).rotateX(-Math.PI / 2), 4.9, 0.055, 2.08, aoMat, false, false);
+  pushStaticGeo(new THREE.PlaneGeometry(0.55, 5.4).rotateX(-Math.PI / 2), 7.3, 0.055, 4.6, aoMat, false, false);
 
   // --- 1. MAIN ROOFTOP (17m x 17m, y = 0) ---
   addSolidBox(0, -0.6, 0, 17, 1.2, 17, wetDeckMat, false, false);
-  const mainTower = new THREE.Mesh(new THREE.BoxGeometry(17.4, 92, 17.4), shaftMat);
-  mainTower.position.set(0, -47.2, 0);
-  group.add(mainTower);
+  pushStaticGeo(new THREE.BoxGeometry(17.4, 92, 17.4), 0, -47.2, 0, shaftMat, false, false);
 
   // Perimeter parapets leaving bridge gap (-1.75..1.75 on -Z) and stair gap (-1.2..1.8 on -X)
   addSolidBox(0, 0.52, 8.3, 17, 1.04, 0.42, concreteMat, true);
@@ -551,19 +574,29 @@ export function createEnvironment(
     return true;
   };
 
-  const update = (elapsed: number, simDelta: number, timeMode: TimeMode, ufoPulse: number) => {
+  // Flush all batched static rooftop geometry into ~7 draw calls for rock-solid Meta Quest 3 FPS!
+  mergedBuckets.forEach((bucket, mat) => {
+    if (bucket.geos.length === 0) return;
+    const merged = mergeGeometries(bucket.geos, false);
+    if (merged) {
+      const m = new THREE.Mesh(merged, mat);
+      m.castShadow = bucket.castShadow;
+      m.receiveShadow = bucket.receiveShadow;
+      group.add(m);
+    }
+    for (const g of bucket.geos) g.dispose();
+  });
+
+  const update = (elapsed: number, simDelta: number, ufoPulse: number) => {
     sky.uniforms.uTime.value = elapsed;
     sky.uniforms.uPulse.value = ufoPulse;
 
-    if (timeMode === 'running') {
-      fanGroup.rotation.y += simDelta * 6.5;
-    } else if (timeMode === 'rewinding') {
-      fanGroup.rotation.y -= simDelta * 10;
-    }
+    fanGroup.rotation.y += simDelta * 6.5;
 
     mastBeacon.visible = Math.sin(elapsed * 2.5) > 0.25;
     elecFaultLed.visible = Math.sin(elapsed * 19.0) > -0.2;
-    for (const sp of spireBeacons) {
+    for (let i = 0; i < spireBeacons.length; i++) {
+      const sp = spireBeacons[i];
       sp.mesh.visible = Math.sin(elapsed * 1.8 + sp.phase) > 0.2;
     }
 
@@ -571,11 +604,10 @@ export function createEnvironment(
       beaconGlow.intensity = 5.5 + Math.sin(elapsed * 6.0) * 3.0;
     }
 
-    // Update distant flying traffic lights (freeze cleanly when time pauses!)
-    const moveStep = timeMode === 'running' ? simDelta : timeMode === 'rewinding' ? -simDelta * 1.8 : 0;
+    // Update distant flying traffic lights
     for (let i = 0; i < flyCount; i++) {
       const f = flyData[i];
-      f.angle += f.speed * moveStep;
+      f.angle += f.speed * simDelta;
       dummy.position.set(Math.cos(f.angle) * f.radius, f.height, Math.sin(f.angle) * f.radius - 14);
       dummy.scale.setScalar(1);
       dummy.rotation.set(0, 0, 0);
@@ -584,7 +616,7 @@ export function createEnvironment(
     }
     flyMesh.instanceMatrix.needsUpdate = true;
 
-    // Periodic glitchy CCTV radar screen inside shack (lightweight 10fps canvas update!)
+    // Lightweight 10fps glitchy CCTV radar screen inside shack
     staticDrawTimer += Math.abs(simDelta);
     if (staticDrawTimer > 0.1) {
       staticDrawTimer = 0;
@@ -594,19 +626,18 @@ export function createEnvironment(
       staticCtx.beginPath();
       staticCtx.arc(80, 50, 32, 0, Math.PI * 2);
       staticCtx.stroke();
-      const sweep = (elapsed * (timeMode === 'running' ? 2.4 : 0.08)) % (Math.PI * 2);
+      const sweep = (elapsed * 2.4) % (Math.PI * 2);
       staticCtx.strokeStyle = 'rgba(165, 220, 235, 0.8)';
       staticCtx.beginPath();
       staticCtx.moveTo(80, 50);
       staticCtx.lineTo(80 + Math.cos(sweep) * 32, 50 + Math.sin(sweep) * 32);
       staticCtx.stroke();
-      // Static noise bars
-      for (let i = 0; i < 24; i++) {
+      for (let i = 0; i < 20; i++) {
         const y = Math.random() * 100;
         staticCtx.fillStyle = `rgba(210, 225, 235, ${0.06 + Math.random() * 0.16})`;
         staticCtx.fillRect(0, y, 160, 1.5);
       }
-      staticCtx.fillStyle = '#e8a24a';
+      staticCtx.fillStyle = ufoPulse > 0.45 ? '#df6960' : '#e8a24a';
       staticCtx.font = 'bold 10px monospace';
       staticCtx.fillText(ufoPulse > 0.45 ? 'АНОМАЛІЯ!' : 'СИГНАЛ', 8, 14);
       staticTex.needsUpdate = true;

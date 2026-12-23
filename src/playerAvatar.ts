@@ -150,7 +150,15 @@ function createAnatomicalArm(
   };
 }
 
-/** Analytical 2-bone IK solver computing elbow joint position in world space. */
+const _ikDir = new THREE.Vector3();
+const _ikBend = new THREE.Vector3();
+const _ikProj = new THREE.Vector3();
+const _segDir = new THREE.Vector3();
+const _segQ = new THREE.Quaternion();
+const _negY = new THREE.Vector3(0, -1, 0);
+const _headTmp = new THREE.Vector3();
+
+/** Zero-GC analytical 2-bone IK solver computing elbow joint position in world space. */
 function solveTwoBoneIK(
   shoulder: THREE.Vector3,
   wrist: THREE.Vector3,
@@ -159,11 +167,12 @@ function solveTwoBoneIK(
   poleHint: THREE.Vector3,
   outElbow: THREE.Vector3,
 ): void {
-  const dir = wrist.clone().sub(shoulder);
+  _ikDir.subVectors(wrist, shoulder);
   const maxReach = Math.max(0.05, len1 + len2 - 0.01);
   const minReach = Math.abs(len1 - len2) + 0.02;
-  const dist = THREE.MathUtils.clamp(dir.length(), minReach, maxReach);
-  dir.normalize();
+  const dist = THREE.MathUtils.clamp(_ikDir.length(), minReach, maxReach);
+  if (dist > 0.0001) _ikDir.divideScalar(dist);
+  else _ikDir.set(0, -1, 0);
 
   const cosAngle = THREE.MathUtils.clamp(
     (len1 * len1 + dist * dist - len2 * len2) / (2 * len1 * dist),
@@ -172,23 +181,24 @@ function solveTwoBoneIK(
   );
   const sinAngle = Math.sqrt(Math.max(0, 1 - cosAngle * cosAngle));
 
-  const bend = poleHint.clone().sub(dir.clone().multiplyScalar(poleHint.dot(dir)));
-  if (bend.lengthSq() < 0.0001) bend.set(0, -1, 0.3);
-  bend.normalize();
+  _ikProj.copy(_ikDir).multiplyScalar(poleHint.dot(_ikDir));
+  _ikBend.subVectors(poleHint, _ikProj);
+  if (_ikBend.lengthSq() < 0.0001) _ikBend.set(0, -1, 0.3);
+  _ikBend.normalize();
 
   outElbow
     .copy(shoulder)
-    .addScaledVector(dir, len1 * cosAngle)
-    .addScaledVector(bend, len1 * sinAngle);
+    .addScaledVector(_ikDir, len1 * cosAngle)
+    .addScaledVector(_ikBend, len1 * sinAngle);
 }
 
 function orientLimbSegment(seg: THREE.Group, start: THREE.Vector3, end: THREE.Vector3, segLength: number): void {
   seg.position.copy(start);
-  const d = end.clone().sub(start);
-  const len = Math.max(0.05, d.length());
-  d.normalize();
-  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), d);
-  seg.quaternion.copy(q);
+  _segDir.subVectors(end, start);
+  const len = Math.max(0.05, _segDir.length());
+  _segDir.divideScalar(len);
+  _segQ.setFromUnitVectors(_negY, _segDir);
+  seg.quaternion.copy(_segQ);
   seg.scale.set(1, len / segLength, 1);
 }
 
@@ -360,7 +370,8 @@ export function createPlayerAvatar(): PlayerAvatarHandle {
       fingers: FingerInputs,
     ) => {
       if (!handPos || !handQuat) return;
-      shoulderWorld.copy(arm.shoulderLocal).applyAxisAngle(THREE.Object3D.DEFAULT_UP, bodyYaw).add(new THREE.Vector3(headWorld.x, headWorld.y, headWorld.z));
+      _headTmp.copy(headWorld);
+      shoulderWorld.copy(arm.shoulderLocal).applyAxisAngle(THREE.Object3D.DEFAULT_UP, bodyYaw).add(_headTmp);
       poleHint.set(side * 0.65, -0.85, 0.45).applyAxisAngle(THREE.Object3D.DEFAULT_UP, bodyYaw);
 
       solveTwoBoneIK(shoulderWorld, handPos, 0.29, 0.27, poleHint, arm.elbowPos);

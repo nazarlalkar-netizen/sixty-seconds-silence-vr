@@ -1,10 +1,9 @@
 import * as THREE from 'three';
 import type { ProceduralTextures } from './textures';
-import type { ChronoDomeState, TimeMode } from './types';
 
 interface Puff {
   active: boolean;
-  kind: 'foam' | 'smoke' | 'steam';
+  kind: 'foam' | 'smoke' | 'steam' | 'dust';
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   age: number;
@@ -25,37 +24,25 @@ export interface FxSystemHandle {
   emitFoamJet: (origin: THREE.Vector3, dir: THREE.Vector3) => void;
   emitFlareSmoke: (origin: THREE.Vector3) => void;
   emitSteam: (origin: THREE.Vector3) => void;
+  emitBeamDust: (x: number, z: number, radius: number) => void;
   emitSparks: (origin: THREE.Vector3, count?: number) => void;
   clear: () => void;
-  update: (delta: number, timeMode: TimeMode, chronoDomes: ChronoDomeState[]) => void;
+  update: (delta: number) => void;
   dispose: () => void;
 }
 
-const MAX_PUFFS = 140;
+const MAX_PUFFS = 160;
 const MAX_SPARKS = 80;
-
-function getScale(pos: THREE.Vector3, timeMode: TimeMode, domes: ChronoDomeState[]): number {
-  if (timeMode === 'frozen') return 0;
-  if (timeMode === 'rewinding') return -1.5;
-  for (const d of domes) {
-    const dx = pos.x - d.x;
-    const dy = pos.y - d.y;
-    const dz = pos.z - d.z;
-    if (dx * dx + dy * dy + dz * dz < d.radius * d.radius) return 0.1;
-  }
-  return 1;
-}
 
 export function createFxSystem(textures: ProceduralTextures): FxSystemHandle {
   const group = new THREE.Group();
-  group.name = 'nextgen_fx_particles';
+  group.name = 'fx_instanced_pools';
 
-  // Puff pool: extinguisher foam, red flare smoke, and rooftop vent steam!
   const puffGeo = new THREE.PlaneGeometry(0.45, 0.45);
   const puffMat = new THREE.MeshBasicMaterial({
     map: textures.smokePuff,
     transparent: true,
-    opacity: 0.54,
+    opacity: 0.5,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
@@ -64,7 +51,6 @@ export function createFxSystem(textures: ProceduralTextures): FxSystemHandle {
   puffMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PUFFS * 3), 3);
   group.add(puffMesh);
 
-  // Hot orange-white spark pool for metal collisions & damaged rooftop electrical box!
   const sparkGeo = new THREE.BoxGeometry(0.018, 0.018, 0.09);
   const sparkMat = new THREE.MeshBasicMaterial({
     color: '#ffd68a',
@@ -85,41 +71,52 @@ export function createFxSystem(textures: ProceduralTextures): FxSystemHandle {
   }));
   let pCursor = 0;
   let sCursor = 0;
+  let colorDirty = false;
 
   const foamColor = new THREE.Color('#dce8f0');
   const flareSmokeColor = new THREE.Color('#cc524b');
   const steamColor = new THREE.Color('#b6c2cc');
+  const dustColor = new THREE.Color('#cadcf0');
   const dummy = new THREE.Object3D();
+  const tmpPos = new THREE.Vector3();
+  const tmpVel = new THREE.Vector3();
+  const tmpLook = new THREE.Vector3();
 
-  const emitPuff = (kind: Puff['kind'], origin: THREE.Vector3, vel: THREE.Vector3, life: number, size: number, color: THREE.Color) => {
+  const emitPuff = (kind: Puff['kind'], origin: THREE.Vector3, vx: number, vy: number, vz: number, life: number, size: number, color: THREE.Color) => {
     const idx = pCursor;
     pCursor = (pCursor + 1) % MAX_PUFFS;
     const p = puffs[idx];
     p.active = true;
     p.kind = kind;
     p.pos.copy(origin);
-    p.vel.copy(vel);
+    p.vel.set(vx, vy, vz);
     p.age = 0;
     p.life = life;
     p.size = size;
     puffMesh.setColorAt(idx, color);
-    if (puffMesh.instanceColor) puffMesh.instanceColor.needsUpdate = true;
+    colorDirty = true;
   };
 
   const emitFoamJet = (origin: THREE.Vector3, dir: THREE.Vector3) => {
+    tmpVel.copy(dir).normalize();
     for (let k = 0; k < 2; k++) {
-      const v = dir.clone().normalize().multiplyScalar(8.5 + Math.random() * 3.5);
-      v.x += (Math.random() - 0.5) * 1.4;
-      v.y += (Math.random() - 0.5) * 1.4;
-      v.z += (Math.random() - 0.5) * 1.4;
-      emitPuff('foam', origin, v, 0.45 + Math.random() * 0.35, 0.35 + Math.random() * 0.25, foamColor);
+      const spd = 8.5 + Math.random() * 3.2;
+      emitPuff(
+        'foam', origin,
+        tmpVel.x * spd + (Math.random() - 0.5) * 1.4,
+        tmpVel.y * spd + (Math.random() - 0.5) * 1.4,
+        tmpVel.z * spd + (Math.random() - 0.5) * 1.4,
+        0.45 + Math.random() * 0.35,
+        0.35 + Math.random() * 0.24,
+        foamColor,
+      );
     }
   };
 
   const emitFlareSmoke = (origin: THREE.Vector3) => {
     emitPuff(
       'smoke', origin,
-      new THREE.Vector3((Math.random() - 0.5) * 0.8 + 0.55, 1.35 + Math.random() * 0.7, (Math.random() - 0.5) * 0.8),
+      (Math.random() - 0.5) * 0.8 + 0.55, 1.35 + Math.random() * 0.7, (Math.random() - 0.5) * 0.8,
       1.6 + Math.random() * 0.8, 0.45 + Math.random() * 0.3, flareSmokeColor,
     );
   };
@@ -127,9 +124,16 @@ export function createFxSystem(textures: ProceduralTextures): FxSystemHandle {
   const emitSteam = (origin: THREE.Vector3) => {
     emitPuff(
       'steam', origin,
-      new THREE.Vector3(0.35 + (Math.random() - 0.5) * 0.45, 0.9 + Math.random() * 0.55, (Math.random() - 0.5) * 0.35),
-      2.1 + Math.random() * 0.8, 0.65 + Math.random() * 0.35, steamColor,
+      0.35 + (Math.random() - 0.5) * 0.45, 0.9 + Math.random() * 0.55, (Math.random() - 0.5) * 0.35,
+      2.0 + Math.random() * 0.7, 0.65 + Math.random() * 0.32, steamColor,
     );
+  };
+
+  const emitBeamDust = (x: number, z: number, radius: number) => {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.random() * radius * 0.75;
+    tmpPos.set(x + Math.cos(a) * r, 0.5 + Math.random() * 8.0, z + Math.sin(a) * r);
+    emitPuff('dust', tmpPos, (Math.random() - 0.5) * 0.4, 1.8 + Math.random() * 1.6, (Math.random() - 0.5) * 0.4, 1.8, 0.28, dustColor);
   };
 
   const emitSparks = (origin: THREE.Vector3, count = 10) => {
@@ -145,12 +149,17 @@ export function createFxSystem(textures: ProceduralTextures): FxSystemHandle {
   };
 
   const clear = () => {
-    for (const p of puffs) { p.active = false; p.pos.set(0, -100, 0); }
-    for (const s of sparks) { s.active = false; s.pos.set(0, -100, 0); }
+    for (let i = 0; i < MAX_PUFFS; i++) { puffs[i].active = false; puffs[i].pos.set(0, -100, 0); }
+    for (let i = 0; i < MAX_SPARKS; i++) { sparks[i].active = false; sparks[i].pos.set(0, -100, 0); }
   };
 
-  const update = (delta: number, timeMode: TimeMode, chronoDomes: ChronoDomeState[]) => {
-    const clampedDt = Math.min(delta, 0.05);
+  const update = (delta: number) => {
+    const dt = Math.min(delta, 0.05);
+    if (colorDirty && puffMesh.instanceColor) {
+      puffMesh.instanceColor.needsUpdate = true;
+      colorDirty = false;
+    }
+
     for (let i = 0; i < MAX_PUFFS; i++) {
       const p = puffs[i];
       if (!p.active) {
@@ -160,15 +169,12 @@ export function createFxSystem(textures: ProceduralTextures): FxSystemHandle {
         puffMesh.setMatrixAt(i, dummy.matrix);
         continue;
       }
-      const dt = clampedDt * getScale(p.pos, timeMode, chronoDomes);
-      if (dt !== 0) {
-        p.age += dt;
-        p.pos.addScaledVector(p.vel, dt);
-        p.vel.multiplyScalar(1 - Math.min(0.4, Math.abs(dt) * (p.kind === 'foam' ? 2.2 : 0.55)));
-        if (p.age > p.life || p.age < 0) p.active = false;
-      }
+      p.age += dt;
+      p.pos.addScaledVector(p.vel, dt);
+      p.vel.multiplyScalar(1 - Math.min(0.4, dt * (p.kind === 'foam' ? 2.2 : 0.5)));
+      if (p.age > p.life) p.active = false;
       const ratio = Math.max(0, Math.min(1, p.age / p.life));
-      const grow = p.size * (0.65 + ratio * 2.4) * (1 - ratio * 0.45);
+      const grow = p.size * (0.65 + ratio * 2.2) * (1 - ratio * 0.45);
       dummy.position.copy(p.pos);
       dummy.rotation.set(0, ratio * 1.4, ratio * 0.8);
       dummy.scale.setScalar(Math.max(0, grow));
@@ -186,16 +192,14 @@ export function createFxSystem(textures: ProceduralTextures): FxSystemHandle {
         sparkMesh.setMatrixAt(i, dummy.matrix);
         continue;
       }
-      const dt = clampedDt * getScale(s.pos, timeMode, chronoDomes);
-      if (dt !== 0) {
-        s.age += dt;
-        s.vel.y -= 14.0 * dt;
-        s.pos.addScaledVector(s.vel, dt);
-        if (s.pos.y < 0.02) { s.pos.y = 0.02; s.vel.y = Math.abs(s.vel.y) * 0.35; }
-        if (s.age > s.life || s.age < 0) s.active = false;
-      }
+      s.age += dt;
+      s.vel.y -= 14.0 * dt;
+      s.pos.addScaledVector(s.vel, dt);
+      if (s.pos.y < 0.02) { s.pos.y = 0.02; s.vel.y = Math.abs(s.vel.y) * 0.35; }
+      if (s.age > s.life) s.active = false;
       dummy.position.copy(s.pos);
-      dummy.lookAt(s.pos.clone().add(s.vel));
+      tmpLook.copy(s.pos).add(s.vel);
+      dummy.lookAt(tmpLook);
       dummy.scale.setScalar(Math.max(0.01, 1 - s.age / s.life));
       dummy.updateMatrix();
       sparkMesh.setMatrixAt(i, dummy.matrix);
@@ -208,5 +212,5 @@ export function createFxSystem(textures: ProceduralTextures): FxSystemHandle {
     sparkGeo.dispose(); sparkMat.dispose();
   };
 
-  return { group, emitFoamJet, emitFlareSmoke, emitSteam, emitSparks, clear, update, dispose };
+  return { group, emitFoamJet, emitFlareSmoke, emitSteam, emitBeamDust, emitSparks, clear, update, dispose };
 }

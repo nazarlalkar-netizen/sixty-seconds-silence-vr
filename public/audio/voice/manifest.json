@@ -16,14 +16,6 @@
       "url": "./audio/voice/zhenya/hide.mp3",
       "text": "Фух… хоч дах над головою. Вікторе, стули пельку, краще допоможи з дверима!"
     },
-    "freeze_laugh": {
-      "url": "./audio/voice/zhenya/freeze_laugh.mp3",
-      "text": "Ха-ха! Ти серйозно щойно зупинив сам дощ? Оце фокуси… тільки дивись, не заморозь мене назавжди!"
-    },
-    "rewind_wow": {
-      "url": "./audio/voice/zhenya/rewind_wow.mp3",
-      "text": "Ого! Пляшка сама зібралась назад… у мене аж голова пішла обертом!"
-    },
     "dodge": {
       "url": "./audio/voice/zhenya/dodge.mp3",
       "text": "Ей, обережно! Ти ледь мені в лоб не заїхав! Кидай туди, на прибульців!"
@@ -76,17 +68,13 @@
       "url": "./audio/voice/zhenya/rag_hit.mp3",
       "text": "Тьху ти! Ще б ковдру мені на голову кинув!"
     },
-    "time_blip": {
-      "url": "./audio/voice/zhenya/time_blip.mp3",
-      "text": "Чекай… ти щойно телепортувався, чи я вже перегрілась?"
-    },
     "receive_item": {
       "url": "./audio/voice/zhenya/receive_item.mp3",
       "text": "О, дякую, беру! Скажи тільки, коли треба буде пустити в хід."
     },
     "story_s1_intro": {
       "url": "./audio/voice/zhenya/story_s1_intro.mp3",
-      "text": "Гей, слухай… дощ такий, аж шкіра мурашками йде. Спробуй зупинити час годинником або кинути щось — побачиш прикол!"
+      "text": "Слухай… дощ такий, аж шкіра мурашками йде. Ти чуєш? Ніби все місто враз стихло."
     },
     "story_s3_coord": {
       "url": "./audio/voice/zhenya/story_s3_coord.mp3",
@@ -98,15 +86,47 @@
     },
     "story_s5_final": {
       "url": "./audio/voice/zhenya/story_s5_final.mp3",
-      "text": "Шістдесят секунд! Або пускаємо імпульс, або тримаємо промінь і прикриваємо всіх. Рішення за тобою!"
+      "text": "Все, це останній шанс! Або запускаємо передавач, або прикривай нас — обирай!"
     },
-    "ending_pulse": {
-      "url": "./audio/voice/zhenya/ending_pulse.mp3",
-      "text": "Сигнал пішов! Дивись — тарілка відходить! Ми реально зробили це, чуєш?"
+    "ending_transmit": {
+      "url": "./audio/voice/zhenya/ending_transmit.mp3",
+      "text": "Сигнал пішов! Дивись… воно відходить у хмари! Ми реально витягнули!"
     },
-    "ending_protect": {
-      "url": "./audio/voice/zhenya/ending_protect.mp3",
-      "text": "Ти витягнув нас усіх! Я завжди знала, що ти не кинеш своїх. Дякую…"
+    "ending_escape": {
+      "url": "./audio/voice/zhenya/ending_escape.mp3",
+      "text": "Усі цілі… ти справді нас прикрив! Я знала, що своїх ти не кинеш."
+    },
+    "knockdown": {
+      "url": "./audio/voice/zhenya/knockdown.mp3",
+      "text": "Ай! Чорт… спина! Зараза, ледь голову не розбила!"
+    },
+    "get_up": {
+      "url": "./audio/voice/zhenya/get_up.mp3",
+      "text": "Фух, встаю… ну, тепер я точно зла."
+    },
+    "beam_panic": {
+      "url": "./audio/voice/zhenya/beam_panic.mp3",
+      "text": "Трясця, мене відриває від даху! Схопи мене за руку, швидше!"
+    },
+    "roof_breach": {
+      "url": "./audio/voice/zhenya/roof_breach.mp3",
+      "text": "Вони вже на головному даху! Тихо, присідай за ящики!"
+    },
+    "stealth_whisper": {
+      "url": "./audio/voice/zhenya/stealth_whisper.mp3",
+      "text": "Тс-с… сиди нижче. Вони йдуть суто на звук."
+    },
+    "help_up": {
+      "url": "./audio/voice/zhenya/help_up.mp3",
+      "text": "Тримайся, дай руку! Піднімайся, нам ще бігти!"
+    },
+    "cold_shiver": {
+      "url": "./audio/voice/zhenya/cold_shiver.mp3",
+      "text": "Бр-р… ну й собачий холод. Можна було прибульців хоч у липні чекати?"
+    },
+    "banter_zhenya": {
+      "url": "./audio/voice/zhenya/banter_zhenya.mp3",
+      "text": "Ой, Вікторе, звісно… головне не забудь вписати, як ти сам за ящик ховався."
     }
   },
   "viktor": {
@@ -136,7 +156,7 @@
     },
     "argue_player": {
       "url": "./audio/voice/viktor/argue_player.mp3",
-      "text": "Ти знову все перевертаєш догори дриґом! Припини ці ігри з часом, поки дах не провалився!"
+      "text": "Ти знову тягнеш сюди весь цей цирк! Тримайся подалі від пульта, поки датчики ще живі!"
     },
     "dodge": {
       "url": "./audio/voice/viktor/dodge.mp3",
@@ -182,10 +202,6 @@
       "url": "./audio/voice/viktor/rag_hit.mp3",
       "text": "Це що за клоунада? Забери цю ганчірку!"
     },
-    "time_blip": {
-      "url": "./audio/voice/viktor/time_blip.mp3",
-      "text": "Що за чортівня? Ти щойно стояв там… а тепер тут?"
-    },
     "receive_item": {
       "url": "./audio/voice/viktor/receive_item.mp3",
       "text": "Добре, потримаю. Хоч якась відповідальність."
@@ -201,6 +217,34 @@
     "story_s5_help": {
       "url": "./audio/voice/viktor/story_s5_help.mp3",
       "text": "Гаразд! Хрін із тим залізом… вмикайте передавач, я притримаю двері!"
+    },
+    "ending_viktor_respect": {
+      "url": "./audio/voice/viktor/ending_viktor_respect.mp3",
+      "text": "Гм… добре. Визнаю — без тебе ми б із цього даху не зійшли. Можеш не посміхатись."
+    },
+    "knockdown": {
+      "url": "./audio/voice/viktor/knockdown.mp3",
+      "text": "Ах! Трясця! Руки геть… де мої окуляри, дідько?!"
+    },
+    "get_up": {
+      "url": "./audio/voice/viktor/get_up.mp3",
+      "text": "Не смійтеся! Бетон мокрий… хтось за це відповість."
+    },
+    "beam_panic": {
+      "url": "./audio/voice/viktor/beam_panic.mp3",
+      "text": "Чорт забирай! Гравітація… витягніть мене з цього променя!"
+    },
+    "roof_breach": {
+      "url": "./audio/voice/viktor/roof_breach.mp3",
+      "text": "Прокляття… воно прямо біля моїх датчиків! Відходьте в будку!"
+    },
+    "stealth_whisper": {
+      "url": "./audio/voice/viktor/stealth_whisper.mp3",
+      "text": "Мовчіть усі. Не ворушитися…"
+    },
+    "banter_viktor": {
+      "url": "./audio/voice/viktor/banter_viktor.mp3",
+      "text": "Якщо ми звідси вийдемо, перший звіт я пишу особисто — без ваших жартів."
     }
   },
   "yaroslav": {
@@ -276,10 +320,6 @@
       "url": "./audio/voice/yaroslav/rag_hit.mp3",
       "text": "Гей! Ти мені всю зачіску зіпсував! Навіщо на голову?"
     },
-    "time_blip": {
-      "url": "./audio/voice/yaroslav/time_blip.mp3",
-      "text": "Чекай… у мене щось в очах блимнуло! Це ти час крутиш?"
-    },
     "receive_item": {
       "url": "./audio/voice/yaroslav/receive_item.mp3",
       "text": "Давай сюди, потримаю! Мої руки не тремтять… ну, майже."
@@ -295,6 +335,34 @@
     "story_s5_final": {
       "url": "./audio/voice/yaroslav/story_s5_final.mp3",
       "text": "Якщо виживемо — клянусь, поставлю машину в підземний паркінг назавжди!"
+    },
+    "ending_car_ok": {
+      "url": "./audio/voice/yaroslav/ending_car_ok.mp3",
+      "text": "Гей, гляньте вниз — моя сіра з панорамою цілісінька! Я вам каву винен!"
+    },
+    "knockdown": {
+      "url": "./audio/voice/yaroslav/knockdown.mp3",
+      "text": "Йой, та ну нафіг! Оце приклало… аж зірки в очах!"
+    },
+    "get_up": {
+      "url": "./audio/voice/yaroslav/get_up.mp3",
+      "text": "Ох, живий… куртка вся в калюжі, зате кістки цілі."
+    },
+    "beam_panic": {
+      "url": "./audio/voice/yaroslav/beam_panic.mp3",
+      "text": "А-а-а! Я лечу! Нехай краще забирають мій рюкзак, тільки не мене!"
+    },
+    "roof_breach": {
+      "url": "./audio/voice/yaroslav/roof_breach.mp3",
+      "text": "Йой, воно вже тут! Лізе прямо через міст!"
+    },
+    "stealth_whisper": {
+      "url": "./audio/voice/yaroslav/stealth_whisper.mp3",
+      "text": "Я навіть дихати боюся… тільки б телефон не дзенькнув!"
+    },
+    "help_up": {
+      "url": "./audio/voice/yaroslav/help_up.mp3",
+      "text": "Ей, вставай, брате! Я поруч, не кину!"
     }
   }
 }

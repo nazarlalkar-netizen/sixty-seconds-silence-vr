@@ -129,8 +129,6 @@ body { position: fixed; inset: 0; overflow: hidden; user-select: none; }
   background: rgba(157, 196, 222, 0.15); color: var(--accent-ice);
 }
 .hud-subbadge { background: rgba(226, 162, 86, 0.16); color: var(--accent-amber); }
-.hud-badge[data-mode='running'] { background: rgba(223, 105, 96, 0.22); color: #f6a49e; }
-.hud-badge[data-mode='rewinding'] { background: rgba(226, 162, 86, 0.22); color: #f5cd92; }
 
 .hud-top-actions { pointer-events: auto; display: flex; gap: 0.45rem; }
 .hud-icon-btn, .hud-btn {
@@ -230,21 +228,26 @@ body { position: fixed; inset: 0; overflow: hidden; user-select: none; }
 }
 .chat-input::placeholder { color: rgba(170, 186, 202, 0.65); }
 
-.watch-dock {
-  pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
-  gap: 0.55rem; padding: 0.42rem 0.65rem; border-radius: 12px;
-  background: var(--surface-glass); border: 1px solid var(--line-subtle); backdrop-filter: blur(14px);
+.action-dock {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 12px;
+  background: var(--surface-glass);
+  border: 1px solid var(--line-subtle);
+  backdrop-filter: blur(14px);
 }
-.watch-readout { display: flex; flex-direction: column; min-inline-size: 4.3rem; }
-.watch-label { font-family: var(--font-mono); font-size: 0.58rem; letter-spacing: 0.14em; color: var(--text-muted); }
-.watch-digits { font-family: var(--font-mono); font-size: 1.38rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent-ice); }
-.watch-digits[data-mode='running'] { color: #f6a49e; }
-.watch-controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.36rem; }
+.hud-badge[data-stance='crouch'] { background: rgba(126, 209, 182, 0.22); color: #8fe8c8; }
+.hud-badge[data-stance='sprint'] { background: rgba(226, 162, 86, 0.22); color: #f6cd8e; }
 
 .screen-hint { margin: 0; font-size: 0.7rem; color: rgba(205, 218, 228, 0.72); text-align: center; }
 kbd { padding: 0.05rem 0.28rem; border-radius: 4px; font-family: var(--font-mono); font-size: 0.66rem; background: rgba(255, 255, 255, 0.1); }
 
 @media (max-width: 640px) {
   .screen-hint { display: none; }
-  .subtitle-bar { bottom: calc(11.6rem + env(safe-area-inset-bottom, 0px)); }
+  .subtitle-bar { bottom: calc(10.2rem + env(safe-area-inset-bottom, 0px)); }
 }

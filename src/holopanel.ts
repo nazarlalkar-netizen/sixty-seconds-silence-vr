@@ -1,38 +1,42 @@
 import * as THREE from 'three';
-import { DIFFICULTIES, type DifficultyId, type GameMode, type SandboxAction, type TimeMode, type WeatherMode } from './types';
+import { DIFFICULTIES, type DifficultyId, type GameMode, type SandboxAction, type WeatherMode } from './types';
 
-export type HoloAction = DifficultyId | SandboxAction | 'mode_story' | 'mode_sandbox' | 'toggle_time' | 'rewind';
+export type HoloAction = DifficultyId | SandboxAction | 'mode_story' | 'mode_sandbox';
 
 export interface HoloPanelHandle {
   group: THREE.Group;
   buttonMeshes: THREE.Mesh[];
   getActionByMesh: (obj: THREE.Object3D) => HoloAction | null;
   setHoveredAction: (action: HoloAction | null) => void;
-  updateState: (gameMode: GameMode, difficulty: DifficultyId, timeMode: TimeMode, weather: WeatherMode) => void;
+  setVisible: (visible: boolean) => void;
+  toggleNearPlayer: (playerPos: THREE.Vector3, lookDir: THREE.Vector3) => void;
+  isVisible: () => boolean;
+  updateState: (gameMode: GameMode, difficulty: DifficultyId, weather: WeatherMode) => void;
   update: (elapsed: number) => void;
   dispose: () => void;
 }
 
 const CW = 700;
-const CH = 620;
+const CH = 540;
+const tmpTarget = new THREE.Vector3();
 
 export function createHoloPanel(): HoloPanelHandle {
   const group = new THREE.Group();
-  group.name = 'holo_command_panel';
-  group.position.set(-2.25, 0, -2.1);
-  group.lookAt(0, 0, 0.5);
+  group.name = 'quick_command_panel';
+  group.position.set(-2.3, 0, -2.0);
+  group.lookAt(0, 0, 0.8);
 
   const standMat = new THREE.MeshStandardMaterial({ color: '#1b2026', roughness: 0.45, metalness: 0.85 });
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.36, 0.08, 12), standMat);
-  base.position.y = 0.04;
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.07, 12), standMat);
+  base.position.y = 0.035;
   group.add(base);
-  const pole = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.94, 0.12), standMat);
-  pole.position.y = 0.52;
+  const pole = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.92, 0.1), standMat);
+  pole.position.y = 0.49;
   group.add(pole);
 
   const pivot = new THREE.Group();
-  pivot.position.set(0, 1.28, 0.05);
-  pivot.rotation.x = -0.14;
+  pivot.position.set(0, 1.24, 0.04);
+  pivot.rotation.x = -0.12;
   group.add(pivot);
 
   const canvas = document.createElement('canvas');
@@ -41,14 +45,12 @@ export function createHoloPanel(): HoloPanelHandle {
   const ctx = canvas.getContext('2d')!;
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 2;
 
-  const PW = 1.16;
-  const PH = 1.03;
-  const screen = new THREE.Mesh(
-    new THREE.PlaneGeometry(PW, PH),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.95, side: THREE.DoubleSide }),
-  );
+  const PW = 1.14;
+  const PH = 0.88;
+  const screenMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.94, side: THREE.DoubleSide });
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(PW, PH), screenMat);
   pivot.add(screen);
 
   const buttonMeshes: THREE.Mesh[] = [];
@@ -79,7 +81,7 @@ export function createHoloPanel(): HoloPanelHandle {
     ['spawn_extinguisher', 'ВОГНЕГАС.'],
     ['spawn_flashlight', 'ЛІХТАРИК'],
     ['spawn_flare', 'ШАШКА'],
-    ['spawn_chrono', 'ХРОНО'],
+    ['clear_spawned', 'ОЧИСТИТИ'],
   ];
   for (let i = 0; i < spawners.length; i++) {
     addHit(spawners[i][0], 112 + (i % 4) * 158, 224 + Math.floor(i / 4) * 68, 146, 54);
@@ -88,13 +90,9 @@ export function createHoloPanel(): HoloPanelHandle {
   addHit('event_aliens', 306, 386, 178, 52);
   addHit('event_scan', 492, 386, 178, 52);
   addHit('toggle_weather', 628, 386, 86, 52);
-  addHit('toggle_time', 150, 474, 210, 56);
-  addHit('rewind', 376, 474, 210, 56);
-  addHit('clear_spawned', 578, 474, 168, 56);
 
   let curMode: GameMode = 'story';
   let curDiff: DifficultyId = 'realism';
-  let curTime: TimeMode = 'frozen';
   let curWeather: WeatherMode = 'storm';
   let hovered: HoloAction | null = null;
 
@@ -117,14 +115,14 @@ export function createHoloPanel(): HoloPanelHandle {
     ctx.clearRect(0, 0, CW, CH);
     ctx.beginPath();
     ctx.roundRect(8, 8, CW - 16, CH - 16, 18);
-    ctx.fillStyle = 'rgba(10, 14, 19, 0.92)';
+    ctx.fillStyle = 'rgba(9, 13, 19, 0.94)';
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = 'rgba(145, 175, 198, 0.44)';
+    ctx.strokeStyle = 'rgba(145, 175, 198, 0.42)';
     ctx.stroke();
 
     drawBtn(185, 56, 310, 52, 'СЮЖЕТ: КОНТАКТ', curMode === 'story', hovered === 'mode_story', '#e8a24a');
-    drawBtn(515, 56, 310, 52, 'ПІСОЧНИЦЯ', curMode === 'sandbox', hovered === 'mode_sandbox', '#9dc4de');
+    drawBtn(515, 56, 310, 52, 'ВІЛЬНА ГРА', curMode === 'sandbox', hovered === 'mode_sandbox', '#9dc4de');
 
     drawBtn(130, 126, 200, 48, 'СЮЖЕТ', curDiff === 'story', hovered === 'story', DIFFICULTIES.story.accentHex);
     drawBtn(350, 126, 200, 48, 'РЕАЛІЗМ', curDiff === 'realism', hovered === 'realism', DIFFICULTIES.realism.accentHex);
@@ -133,10 +131,11 @@ export function createHoloPanel(): HoloPanelHandle {
     ctx.fillStyle = 'rgba(180,198,212,0.72)';
     ctx.font = '600 14px ui-monospace, monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('СПАВНЕР ПРЕДМЕТІВ', CW / 2, 178);
+    ctx.fillText('ПРЕДМЕТИ ТА ГАДЖЕТИ', CW / 2, 178);
 
     for (let i = 0; i < spawners.length; i++) {
-      drawBtn(112 + (i % 4) * 158, 224 + Math.floor(i / 4) * 68, 146, 54, spawners[i][1], false, hovered === spawners[i][0]);
+      const accent = spawners[i][0] === 'clear_spawned' ? '#d88c55' : '#9dc4de';
+      drawBtn(112 + (i % 4) * 158, 224 + Math.floor(i / 4) * 68, 146, 54, spawners[i][1], false, hovered === spawners[i][0], accent);
     }
 
     ctx.fillStyle = 'rgba(180,198,212,0.72)';
@@ -147,14 +146,10 @@ export function createHoloPanel(): HoloPanelHandle {
     drawBtn(492, 386, 178, 52, 'ПРОМІНЬ', false, hovered === 'event_scan', '#d9a157');
     drawBtn(628, 386, 86, 52, curWeather === 'storm' ? 'ЗЛИВА' : 'ШТИЛЬ', true, hovered === 'toggle_weather');
 
-    drawBtn(150, 474, 210, 56, curTime === 'running' ? 'ЗАМОРОЗИТИ' : 'ЗАПУСТИТИ', curTime === 'running', hovered === 'toggle_time', '#e2776b');
-    drawBtn(376, 474, 210, 56, 'ВІДМОТАТИ', false, hovered === 'rewind', '#e8a24a');
-    drawBtn(578, 474, 168, 56, 'ОЧИСТИТИ', false, hovered === 'clear_spawned', '#b4bcc4');
-
-    ctx.fillStyle = 'rgba(170,188,205,0.78)';
+    ctx.fillStyle = 'rgba(175,194,210,0.84)';
     ctx.font = '500 14px ui-monospace, monospace';
-    ctx.fillText('X: Час · Y: Відмотка · Л-Стік (клік): Мікрофон · A: Стрибок · B: Хроно-промінь', CW / 2, 548);
-    ctx.fillText('Тримай Trigger/Grip — стискання, захоплення й пальці рук', CW / 2, 578);
+    ctx.fillText('Л-Стік: Ходьба (клік: Біг) · П-Стік: Поворот · A: Стрибок · B: Присісти', CW / 2, 462);
+    ctx.fillText('X: Меню · Y: Мікрофон · Grip/Trigger: Хват, гаджети, поштовхи Euphoria', CW / 2, 492);
     tex.needsUpdate = true;
   };
 
@@ -169,19 +164,40 @@ export function createHoloPanel(): HoloPanelHandle {
       hovered = a;
       redraw();
     },
-    updateState: (mode, diff, time, weather) => {
-      if (mode === curMode && diff === curDiff && time === curTime && weather === curWeather) return;
+    setVisible: (v) => {
+      group.visible = v;
+    },
+    toggleNearPlayer: (playerPos, lookDir) => {
+      if (group.visible) {
+        group.visible = false;
+        return;
+      }
+      tmpTarget.set(lookDir.x, 0, lookDir.z);
+      if (tmpTarget.lengthSq() < 0.01) tmpTarget.set(0, 0, -1);
+      tmpTarget.normalize();
+      group.position.set(playerPos.x + tmpTarget.x * 1.9, 0, playerPos.z + tmpTarget.z * 1.9);
+      group.lookAt(playerPos.x, 0, playerPos.z);
+      group.visible = true;
+    },
+    isVisible: () => group.visible,
+    updateState: (mode, diff, weather) => {
+      if (mode === curMode && diff === curDiff && weather === curWeather) return;
       curMode = mode;
       curDiff = diff;
-      curTime = time;
       curWeather = weather;
       redraw();
     },
     update: (elapsed) => {
-      pivot.position.y = 1.28 + Math.sin(elapsed * 1.2) * 0.008;
+      if (!group.visible) return;
+      pivot.position.y = 1.24 + Math.sin(elapsed * 1.1) * 0.008;
     },
     dispose: () => {
       tex.dispose();
+      screenMat.dispose();
+      standMat.dispose();
+      group.traverse((o) => {
+        if (o instanceof THREE.Mesh) o.geometry.dispose();
+      });
     },
   };
 }

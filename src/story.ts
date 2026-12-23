@@ -3,7 +3,7 @@ import type { SilenceAudioEngine } from './audio';
 import type { CharactersSystemHandle } from './characters';
 import type { EnvironmentHandle } from './environment';
 import type { PhysicsWorldHandle } from './physics';
-import type { RadioSubtitle, StoryStage, TimeMode } from './types';
+import type { RadioSubtitle, StoryStage } from './types';
 import type { UfoHandle } from './ufo';
 
 export interface StoryDirectorHandle {
@@ -12,24 +12,22 @@ export interface StoryDirectorHandle {
   isActive: () => boolean;
   getStage: () => StoryStage;
   onBeaconPressed: () => void;
-  onChoice: (choice: 'pulse' | 'protect') => void;
-  notifyTimeFreezeTest: () => void;
+  onChoice: (choice: 'transmit' | 'escape') => void;
   notifyDistraction: () => void;
   update: (
     delta: number,
-    timeMode: TimeMode,
     onSubtitle: (sub: RadioSubtitle | null) => void,
     onStageUi: (stage: StoryStage, objectiveText: string | null) => void,
   ) => void;
 }
 
 /**
- * 5-stage interactive story director where Zhenya, Viktor, and Yaroslav drive the action:
- * 1. «Перед бурею» — intro under rain, test time-freeze / props.
- * 2. «Тінь у хмарах» — radio crackle, lightning, UFO emerges, dash into shack via NavGraph.
- * 3. «Непрохані гості» — antigravity beam + articulated aliens stalking bridge; distract w/ flare or foam.
- * 4. «Запуск передавача» — carry heavy energy battery to transmitter beacon on helipad.
- * 5. «60 секунд тиші» — final dramatic choice: activate pulse OR shield partners -> ending -> replay/sandbox.
+ * 5-act time-free VR thriller story («Перший контакт VR»):
+ * 1. act_1_arrival  — Banter on the wet roof (Viktor's gear, Yaroslav's car, Zhenya's irony)
+ * 2. act_2_ufo      — Radio crackle, lightning, monolithic UFO emerges & scans, run to shack
+ * 3. act_3_breach   — Aliens breach onto the main roof hunting sound; crouch-stealth / distract
+ * 4. act_4_power    — Carry heavy energy battery to the helipad transmitter under cover
+ * 5. act_5_finale   — Climax choice: ЗАПУСТИТИ ПЕРЕДАВАЧ or ПРИКРИТИ КОМАНДУ -> Ending -> Complete
  */
 export function createStoryDirector(
   ufo: UfoHandle,
@@ -41,87 +39,106 @@ export function createStoryDirector(
   triggerLightning: () => void,
 ): StoryDirectorHandle {
   let active = false;
-  let stage: StoryStage = 'stage_1_storm';
+  let stage: StoryStage = 'act_1_arrival';
   let timer = 0;
-  let s1Step = 0;
-  let s2Step = 0;
-  let s3Step = 0;
-  let s4Step = 0;
-  let s5Step = 0;
-  let playerTestedFreeze = false;
+  let step = 0;
   let playerDistracted = false;
-  let lastNotifiedStage: StoryStage | null = null;
+  let uiPendingSync = false;
+
+  const getObjectiveText = (s: StoryStage): string | null => {
+    switch (s) {
+      case 'act_1_arrival':
+        return 'АКТ 1 · Перед бурею: поговори з командою або оглянь дах';
+      case 'act_2_ufo':
+        return 'АКТ 2 · Тінь у хмарах: ховайся у технічну будку від променя!';
+      case 'act_3_breach':
+        return 'АКТ 3 · Прорив на дах: присідай (B / C) і відволікай мисливців шашкою чи піною!';
+      case 'act_4_power':
+        return 'АКТ 4 · Перенеси важку батарею до передавача на майданчику (або натисни кнопку)';
+      case 'act_5_finale':
+        return 'АКТ 5 · Перший контакт: зроби фінальний вибір!';
+      case 'ending_transmit':
+        return 'ФІНАЛ · Сигнал прорвав тишу — об’єкт відступив';
+      case 'ending_escape':
+        return 'ФІНАЛ · Команда врятована';
+      default:
+        return null;
+    }
+  };
 
   const enterStage = (next: StoryStage, onStageUi?: (s: StoryStage, obj: string | null) => void) => {
     stage = next;
     timer = 0;
-    lastNotifiedStage = next;
+    step = 0;
+    uiPendingSync = !onStageUi;
 
-    if (next === 'stage_1_storm') {
+    if (next === 'act_1_arrival') {
       ufo.setBehavior('hidden');
       aliens.hideAll();
       env.setBeaconState('idle');
       audio.setStoryTension(0.18);
-      s1Step = 0;
-      onStageUi?.(next, 'ЕТАП 1 · Перед бурею: спробуй зупинити час або торкнись напарників');
-    } else if (next === 'stage_2_shadow') {
-      audio.setStoryTension(0.55);
+    } else if (next === 'act_2_ufo') {
+      audio.setStoryTension(0.6);
       audio.playRadioCrackle();
+      audio.playBraam();
       triggerLightning();
       ufo.setBehavior('patrol');
-      s2Step = 0;
-      onStageUi?.(next, 'ЕТАП 2 · Тінь у хмарах: біжіть до технічної будки!');
-    } else if (next === 'stage_3_guests') {
+      characters.recordEvent('З’явилося колосальне НЛО над дахом!');
+    } else if (next === 'act_3_breach') {
       ufo.setBehavior('scan');
-      aliens.spawnSquad(-27.5);
-      audio.setStoryTension(0.84);
-      s3Step = 0;
-      onStageUi?.(next, 'ЕТАП 3 · Непрохані гості: відволічи прибульців шашкою, піною чи хроно-куполом!');
-    } else if (next === 'stage_4_transmitter') {
+      aliens.spawnSquad(true);
+      aliens.sendToMainRoof();
+      audio.setStoryTension(0.86);
+      audio.playBraam();
+      characters.recordEvent('Прибульці прорвалися на головний дах і шукають звук!');
+    } else if (next === 'act_4_power') {
       env.setBeaconState('ready');
       audio.setStoryTension(0.92);
-      s4Step = 0;
-      onStageUi?.(next, 'ЕТАП 4 · Перенеси енергобатарею до передавача на майданчику (або натисни кнопку)');
-    } else if (next === 'stage_5_silence') {
+      characters.recordEvent('Потрібно донести важку енергобатарею до передавача.');
+    } else if (next === 'act_5_finale') {
       ufo.setBehavior('flyover');
       audio.setStoryTension(1.0);
+      audio.playBraam();
       triggerLightning();
-      s5Step = 0;
-      onStageUi?.(next, 'ЕТАП 5 · 60 секунд тиші: зроби фінальний вибір!');
-    } else if (next === 'ending_pulse') {
+      characters.recordEvent('Фінальний проліт НЛО — треба обрати: передавач чи прикриття команди!');
+    } else if (next === 'ending_transmit') {
       env.setBeaconState('active');
       ufo.setBehavior('hidden');
       aliens.hideAll();
-      audio.playChronoOpen();
+      audio.playBraam();
       audio.setStoryTension(0.2);
-      characters.speakClip('zhenya', 'ending_pulse', undefined, 'happy', 'story');
+      characters.clearSpeech();
+      characters.queueBanter([
+        { speaker: 'zhenya', clipId: 'ending_transmit', emotion: 'happy', priority: 'story' },
+        { speaker: 'yaroslav', clipId: 'ending_car_ok', emotion: 'happy', priority: 'story' },
+      ]);
       characters.navigateTo('zhenya', -0.5, -2.0);
       characters.navigateTo('yaroslav', 1.2, -2.4);
       characters.navigateTo('viktor', 2.4, -1.6);
-      onStageUi?.(next, 'ФІНАЛ · Імпульс спрацював — об’єкт відступив');
-    } else if (next === 'ending_protect') {
+    } else if (next === 'ending_escape') {
       env.setBeaconState('active');
       ufo.setBehavior('hidden');
       aliens.hideAll();
-      audio.playChronoOpen();
-      audio.setStoryTension(0.25);
-      characters.speakClip('zhenya', 'ending_protect', undefined, 'warm', 'story');
+      audio.playBraam();
+      audio.setStoryTension(0.22);
+      characters.clearSpeech();
+      characters.queueBanter([
+        { speaker: 'zhenya', clipId: 'ending_escape', emotion: 'warm', priority: 'story' },
+        { speaker: 'viktor', clipId: 'ending_viktor_respect', emotion: 'warm', priority: 'story' },
+      ]);
       characters.navigateTo('zhenya', -0.2, -1.6);
       characters.navigateTo('yaroslav', 0.9, -2.2);
       characters.navigateTo('viktor', 2.0, -1.2);
-      onStageUi?.(next, 'ФІНАЛ · Команда врятована');
-    } else if (next === 'complete') {
-      onStageUi?.(next, null);
     }
+
+    onStageUi?.(next, getObjectiveText(next));
   };
 
   const start = () => {
     active = true;
-    playerTestedFreeze = false;
     playerDistracted = false;
-    s1Step = s2Step = s3Step = s4Step = s5Step = 0;
     characters.clearSpeech();
-    enterStage('stage_1_storm');
+    enterStage('act_1_arrival');
   };
 
   const stop = () => {
@@ -129,19 +146,19 @@ export function createStoryDirector(
     audio.setStoryTension(0.45);
   };
 
-  const onChoice = (choice: 'pulse' | 'protect') => {
+  const onChoice = (choice: 'transmit' | 'escape') => {
     if (!active) return;
-    if (stage === 'stage_5_silence') {
-      enterStage(choice === 'pulse' ? 'ending_pulse' : 'ending_protect');
+    if (stage === 'act_5_finale') {
+      enterStage(choice === 'transmit' ? 'ending_transmit' : 'ending_escape');
     }
   };
 
   const onBeaconPressed = () => {
     if (!active) return;
-    if (stage === 'stage_3_guests' || stage === 'stage_4_transmitter') {
-      enterStage('stage_5_silence');
-    } else if (stage === 'stage_5_silence') {
-      enterStage('ending_pulse');
+    if (stage === 'act_3_breach' || stage === 'act_4_power') {
+      enterStage('act_5_finale');
+    } else if (stage === 'act_5_finale') {
+      enterStage('ending_transmit');
     }
   };
 
@@ -153,82 +170,76 @@ export function createStoryDirector(
 
   const update = (
     delta: number,
-    timeMode: TimeMode,
     _onSubtitle: (sub: RadioSubtitle | null) => void,
     onStageUi: (stage: StoryStage, objectiveText: string | null) => void,
   ) => {
     if (!active) return;
 
-    // Emit initial UI sync once after start()
-    if (lastNotifiedStage === stage && stage === 'stage_1_storm' && s1Step === 0 && timer === 0) {
-      onStageUi('stage_1_storm', 'ЕТАП 1 · Перед бурею: спробуй зупинити час або торкнись напарників');
+    if (uiPendingSync) {
+      uiPendingSync = false;
+      onStageUi(stage, getObjectiveText(stage));
     }
 
-    if (timeMode !== 'running') return;
     timer += Math.min(delta, 0.05);
 
-    if (stage === 'stage_1_storm') {
-      if (s1Step === 0 && timer >= 0.8) {
-        s1Step = 1;
+    if (stage === 'act_1_arrival') {
+      if (step === 0 && timer >= 0.8) {
+        step = 1;
         characters.navigateTo('viktor', 4.5, -2.4, 'idle');
         characters.navigateTo('yaroslav', -4.8, -5.8, 'idle');
-        characters.speakClip('zhenya', 'story_s1_intro', undefined, 'warm', 'story');
-      } else if (s1Step === 1 && timer >= 6.5) {
-        s1Step = 2;
-        characters.speakClip('viktor', 'story_s1_grumble', undefined, 'angry', 'story');
-      } else if (s1Step === 2 && timer >= 12.0) {
-        s1Step = 3;
-        characters.speakClip('yaroslav', 'story_s1_car', undefined, 'scared', 'story');
-      } else if (s1Step === 3 && (playerTestedFreeze || timer >= 20.0)) {
-        enterStage('stage_2_shadow', onStageUi);
+        characters.queueBanter([
+          { speaker: 'zhenya', clipId: 'story_s1_intro', emotion: 'warm', priority: 'story' },
+          { speaker: 'viktor', clipId: 'story_s1_grumble', emotion: 'angry', priority: 'story' },
+          { speaker: 'yaroslav', clipId: 'story_s1_car', emotion: 'scared', priority: 'story' },
+        ]);
+      } else if (step === 1 && timer >= 19.0) {
+        enterStage('act_2_ufo', onStageUi);
       }
-    } else if (stage === 'stage_2_shadow') {
-      if (s2Step === 0 && timer >= 0.6) {
-        s2Step = 1;
+    } else if (stage === 'act_2_ufo') {
+      if (step === 0 && timer >= 0.6) {
+        step = 1;
         characters.commandAction('zhenya', 'point_at_ufo', null, 'scared');
         characters.commandAction('yaroslav', 'point_at_ufo', null, 'scared');
-        characters.speakClip('zhenya', 'ufo_appear', undefined, 'scared', 'story');
-      } else if (s2Step === 1 && timer >= 5.5) {
-        s2Step = 2;
-        characters.speakClip('viktor', 'story_s2_refuse', undefined, 'angry', 'story');
-      } else if (s2Step === 2 && timer >= 10.0) {
-        s2Step = 3;
+        characters.queueBanter([
+          { speaker: 'zhenya', clipId: 'ufo_appear', emotion: 'scared', priority: 'story' },
+          { speaker: 'viktor', clipId: 'story_s2_refuse', emotion: 'angry', priority: 'story' },
+        ]);
+      } else if (step === 1 && timer >= 10.5) {
+        step = 2;
         characters.commandAction('zhenya', 'hide_in_booth', null, 'scared');
         characters.commandAction('yaroslav', 'hide_in_booth', null, 'scared');
         characters.commandAction('viktor', 'hide_in_booth', null, 'scared');
-      } else if (s2Step === 3 && timer >= 15.5) {
-        enterStage('stage_3_guests', onStageUi);
+      } else if (step === 2 && timer >= 16.0) {
+        enterStage('act_3_breach', onStageUi);
       }
-    } else if (stage === 'stage_3_guests') {
-      if (s3Step === 0 && timer >= 0.8) {
-        s3Step = 1;
-        characters.speakClip('zhenya', 'story_s3_coord', undefined, 'scared', 'story');
-      } else if (s3Step === 1 && timer >= 7.0) {
-        s3Step = 2;
-        characters.speakClip('yaroslav', 'story_s3_hint', undefined, 'surprised', 'story');
-      } else if (s3Step === 2 && (playerDistracted || timer >= 20.0)) {
-        enterStage('stage_4_transmitter', onStageUi);
+    } else if (stage === 'act_3_breach') {
+      if (step === 0 && timer >= 0.8) {
+        step = 1;
+        characters.queueBanter([
+          { speaker: 'zhenya', clipId: 'story_s3_coord', emotion: 'scared', priority: 'story' },
+          { speaker: 'yaroslav', clipId: 'story_s3_hint', emotion: 'surprised', priority: 'story' },
+        ]);
+      } else if (step === 1 && (playerDistracted || timer >= 22.0)) {
+        enterStage('act_4_power', onStageUi);
       }
-    } else if (stage === 'stage_4_transmitter') {
-      if (s4Step === 0 && timer >= 0.6) {
-        s4Step = 1;
+    } else if (stage === 'act_4_power') {
+      if (step === 0 && timer >= 0.6) {
+        step = 1;
         characters.speakClip('zhenya', 'story_s4_battery', undefined, 'warm', 'story');
         characters.navigateTo('yaroslav', -2.6, -24.8);
-      } else if (s4Step === 1 && (batteryDistToBeacon() < 2.6 || timer >= 28.0)) {
-        enterStage('stage_5_silence', onStageUi);
+      } else if (step === 1 && (batteryDistToBeacon() < 2.8 || timer >= 28.0)) {
+        enterStage('act_5_finale', onStageUi);
       }
-    } else if (stage === 'stage_5_silence') {
-      if (s5Step === 0 && timer >= 0.5) {
-        s5Step = 1;
-        characters.speakClip('viktor', 'story_s5_help', undefined, 'surprised', 'story');
-      } else if (s5Step === 1 && timer >= 5.5) {
-        s5Step = 2;
-        characters.speakClip('yaroslav', 'story_s5_final', undefined, 'scared', 'story');
-      } else if (s5Step === 2 && timer >= 10.5) {
-        s5Step = 3;
-        characters.speakClip('zhenya', 'story_s5_final', undefined, 'warm', 'story');
+    } else if (stage === 'act_5_finale') {
+      if (step === 0 && timer >= 0.5) {
+        step = 1;
+        characters.queueBanter([
+          { speaker: 'viktor', clipId: 'story_s5_help', emotion: 'surprised', priority: 'story' },
+          { speaker: 'yaroslav', clipId: 'story_s5_final', emotion: 'scared', priority: 'story' },
+          { speaker: 'zhenya', clipId: 'story_s5_final', emotion: 'warm', priority: 'story' },
+        ]);
       }
-    } else if ((stage === 'ending_pulse' || stage === 'ending_protect') && timer >= 7.5) {
+    } else if ((stage === 'ending_transmit' || stage === 'ending_escape') && timer >= 9.0) {
       enterStage('complete', onStageUi);
     }
   };
@@ -240,9 +251,6 @@ export function createStoryDirector(
     getStage: () => stage,
     onBeaconPressed,
     onChoice,
-    notifyTimeFreezeTest: () => {
-      playerTestedFreeze = true;
-    },
     notifyDistraction: () => {
       playerDistracted = true;
     },

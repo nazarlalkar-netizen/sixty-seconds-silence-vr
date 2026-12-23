@@ -1,24 +1,17 @@
 import * as THREE from 'three';
-import type { ChronoDomeState, TimeMode, WalkableZone, WeatherMode } from './types';
+import type { UfoBeamState, WalkableZone, WeatherMode } from './types';
 
 export interface WeatherHandle {
   group: THREE.Group;
   getMode: () => WeatherMode;
   setMode: (mode: WeatherMode) => void;
   toggleMode: () => WeatherMode;
-  update: (
-    delta: number,
-    playerPos: THREE.Vector3,
-    timeMode: TimeMode,
-    chronoDomes: ChronoDomeState[],
-    zones: WalkableZone[],
-    ufoBeam?: { active: boolean; x: number; z: number; radius: number },
-  ) => void;
+  update: (delta: number, playerPos: THREE.Vector3, zones: WalkableZone[], ufoBeam?: UfoBeamState) => void;
   dispose: () => void;
 }
 
-const RAIN_COUNT = 420;
-const RIPPLE_COUNT = 44;
+const RAIN_COUNT = 380;
+const RIPPLE_COUNT = 42;
 
 interface DropState {
   ox: number;
@@ -37,36 +30,10 @@ interface RippleState {
   maxScale: number;
 }
 
-function getLocalTimeScale(
-  x: number,
-  y: number,
-  z: number,
-  timeMode: TimeMode,
-  domes: ChronoDomeState[],
-): number {
-  if (timeMode === 'frozen') return 0;
-  if (timeMode === 'rewinding') return -1.8;
-  for (const d of domes) {
-    const dx = x - d.x;
-    const dy = y - d.y;
-    const dz = z - d.z;
-    if (dx * dx + dy * dy + dz * dz < d.radius * d.radius) {
-      return 0.1; // cinematic 10x slow-motion inside Chrono-Dome!
-    }
-  }
-  return 1;
-}
-
 function isSheltered(x: number, y: number, z: number, zones: WalkableZone[]): boolean {
-  for (const zDef of zones) {
-    if (
-      zDef.roofY !== undefined &&
-      x >= zDef.minX &&
-      x <= zDef.maxX &&
-      z >= zDef.minZ &&
-      z <= zDef.maxZ &&
-      y < zDef.roofY
-    ) {
+  for (let i = 0; i < zones.length; i++) {
+    const zDef = zones[i];
+    if (zDef.roofY !== undefined && x >= zDef.minX && x <= zDef.maxX && z >= zDef.minZ && z <= zDef.maxZ && y < zDef.roofY) {
       return true;
     }
   }
@@ -76,15 +43,13 @@ function isSheltered(x: number, y: number, z: number, zones: WalkableZone[]): bo
 export function createWeatherSystem(): WeatherHandle {
   const group = new THREE.Group();
   group.name = 'night_weather';
-
   let mode: WeatherMode = 'storm';
 
-  // Sleek translucent slanted rain streaks (1 single InstancedMesh draw call!)
   const dropGeo = new THREE.PlaneGeometry(0.011, 0.62);
   const dropMat = new THREE.MeshBasicMaterial({
-    color: '#9db4cc',
+    color: '#a6bdd4',
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.36,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
@@ -92,22 +57,18 @@ export function createWeatherSystem(): WeatherHandle {
   rainMesh.frustumCulled = false;
   group.add(rainMesh);
 
-  const drops: DropState[] = [];
-  for (let i = 0; i < RAIN_COUNT; i++) {
-    drops.push({
-      ox: (Math.random() - 0.5) * 24,
-      oy: Math.random() * 14,
-      oz: (Math.random() - 0.5) * 24,
-      speed: 11.5 + Math.random() * 5.0,
-      len: 0.72 + Math.random() * 0.65,
-    });
-  }
+  const drops: DropState[] = Array.from({ length: RAIN_COUNT }, () => ({
+    ox: (Math.random() - 0.5) * 24,
+    oy: Math.random() * 14,
+    oz: (Math.random() - 0.5) * 24,
+    speed: 11.8 + Math.random() * 5.0,
+    len: 0.72 + Math.random() * 0.65,
+  }));
 
-  // Puddle ripple rings on wet concrete surfaces (1 InstancedMesh draw call!)
-  const rippleGeo = new THREE.RingGeometry(0.06, 0.088, 18);
+  const rippleGeo = new THREE.RingGeometry(0.06, 0.088, 16);
   rippleGeo.rotateX(-Math.PI / 2);
   const rippleMat = new THREE.MeshBasicMaterial({
-    color: '#a8bed4',
+    color: '#b4c9de',
     transparent: true,
     opacity: 0.28,
     depthWrite: false,
@@ -116,24 +77,11 @@ export function createWeatherSystem(): WeatherHandle {
   rippleMesh.frustumCulled = false;
   group.add(rippleMesh);
 
-  const ripples: RippleState[] = [];
-  for (let i = 0; i < RIPPLE_COUNT; i++) {
-    ripples.push({
-      x: (Math.random() - 0.5) * 14,
-      y: 0.012,
-      z: (Math.random() - 0.5) * 14,
-      age: Math.random() * 1.1,
-      life: 0.65 + Math.random() * 0.55,
-      maxScale: 1.4 + Math.random() * 1.9,
-    });
-  }
-
-  // Tiny raindrop surface splash crowns bursting off puddles (1 InstancedMesh!)
   const splashGeo = new THREE.ConeGeometry(0.055, 0.09, 6, 1, true);
   const splashMat = new THREE.MeshBasicMaterial({
-    color: '#bcd2e6',
+    color: '#c4daf0',
     transparent: true,
-    opacity: 0.24,
+    opacity: 0.25,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
@@ -141,16 +89,18 @@ export function createWeatherSystem(): WeatherHandle {
   splashMesh.frustumCulled = false;
   group.add(splashMesh);
 
+  const ripples: RippleState[] = Array.from({ length: RIPPLE_COUNT }, () => ({
+    x: (Math.random() - 0.5) * 14,
+    y: 0.015,
+    z: (Math.random() - 0.5) * 14,
+    age: Math.random() * 1.1,
+    life: 0.62 + Math.random() * 0.52,
+    maxScale: 1.4 + Math.random() * 1.9,
+  }));
+
   const dummy = new THREE.Object3D();
 
-  const update = (
-    delta: number,
-    playerPos: THREE.Vector3,
-    timeMode: TimeMode,
-    chronoDomes: ChronoDomeState[],
-    zones: WalkableZone[],
-    ufoBeam?: { active: boolean; x: number; z: number; radius: number },
-  ) => {
+  const update = (delta: number, playerPos: THREE.Vector3, zones: WalkableZone[], ufoBeam?: UfoBeamState) => {
     const dt = Math.min(delta, 0.05);
     const active = mode === 'storm';
     rainMesh.visible = active;
@@ -158,29 +108,23 @@ export function createWeatherSystem(): WeatherHandle {
     splashMesh.visible = active;
     if (!active) return;
 
-    const windX = 1.4;
-    const windZ = 0.7;
+    const windX = 1.45;
+    const windZ = 0.72;
+    const basePy = Math.max(-2, playerPos.y - 1.5);
+    const bActive = Boolean(ufoBeam?.active);
+    const bx = ufoBeam?.x ?? 0;
+    const bz = ufoBeam?.z ?? 0;
+    const bRadSq = (ufoBeam?.radius ?? 0) ** 2;
 
     for (let i = 0; i < RAIN_COUNT; i++) {
       const dr = drops[i];
       const wx = playerPos.x + dr.ox;
-      const wy = Math.max(-2, playerPos.y - 1.5) + dr.oy;
       const wz = playerPos.z + dr.oz;
+      const inBeam = bActive && (wx - bx) ** 2 + (wz - bz) ** 2 < bRadSq;
 
-      const scale = getLocalTimeScale(wx, wy, wz, timeMode, chronoDomes);
-      if (scale !== 0) {
-        const inBeam =
-          ufoBeam?.active &&
-          Math.hypot(wx - ufoBeam.x, wz - ufoBeam.z) < ufoBeam.radius;
-        if (inBeam) {
-          // Antigravity under UFO beam: raindrops float upward toward the craft!
-          dr.oy += dr.speed * 0.42 * dt * scale;
-        } else {
-          dr.oy -= dr.speed * dt * scale;
-        }
-        dr.ox += windX * dt * scale;
-        dr.oz += windZ * dt * scale;
-      }
+      dr.oy += (inBeam ? dr.speed * 0.44 : -dr.speed) * dt;
+      dr.ox += windX * dt;
+      dr.oz += windZ * dt;
 
       if (dr.oy < -1.5) {
         dr.oy = 12.5 + Math.random() * 2;
@@ -195,43 +139,37 @@ export function createWeatherSystem(): WeatherHandle {
       if (dr.oz < -12) dr.oz += 24;
 
       const fwx = playerPos.x + dr.ox;
-      const fwy = Math.max(-2, playerPos.y - 1.5) + dr.oy;
+      const fwy = basePy + dr.oy;
       const fwz = playerPos.z + dr.oz;
 
-      // Shelter check: rain never falls inside the technical shack!
-      if (isSheltered(fwx, fwy, fwz, zones)) {
+      if (dr.ox * dr.ox + dr.oz * dr.oz < 0.45 || isSheltered(fwx, fwy, fwz, zones)) {
         dummy.scale.setScalar(0);
       } else {
         dummy.position.set(fwx, fwy, fwz);
-        dummy.rotation.set(0.05, 0, -0.1);
-        const streakLen = timeMode === 'frozen' || scale < 0.2 ? dr.len * 0.45 : dr.len;
-        dummy.scale.set(1, streakLen, 1);
+        dummy.rotation.set(0.05, 0, inBeam ? 0.04 : -0.1);
+        dummy.scale.set(1, dr.len, 1);
       }
       dummy.updateMatrix();
       rainMesh.setMatrixAt(i, dummy.matrix);
     }
     rainMesh.instanceMatrix.needsUpdate = true;
 
-    // Expanding raindrop ripples + micro surface splashes on puddles across main roof & helipad
     for (let i = 0; i < RIPPLE_COUNT; i++) {
       const rp = ripples[i];
-      const scale = getLocalTimeScale(rp.x, rp.y, rp.z, timeMode, chronoDomes);
-      rp.age += dt * scale;
-
-      if (rp.age >= rp.life || rp.age < 0) {
-        rp.age = scale < 0 ? rp.life - 0.01 : 0;
+      rp.age += dt;
+      if (rp.age >= rp.life) {
+        rp.age = 0;
         const onHelipad = i > RIPPLE_COUNT * 0.65;
         rp.x = onHelipad ? (Math.random() - 0.5) * 16 : (Math.random() - 0.5) * 14.5;
         rp.z = onHelipad ? -27 + (Math.random() - 0.5) * 14 : (Math.random() - 0.5) * 14.5;
         rp.y = 0.016;
-        // Skip spawning ripple inside shack
         if (isSheltered(rp.x, rp.y, rp.z, zones)) {
           rp.x = -3.2;
           rp.z = -1.5;
         }
       }
 
-      const progress = Math.max(0, Math.min(1, rp.age / rp.life));
+      const progress = rp.age / rp.life;
       const s = 0.25 + progress * rp.maxScale;
       dummy.position.set(rp.x, rp.y, rp.z);
       dummy.rotation.set(0, 0, 0);
@@ -239,7 +177,6 @@ export function createWeatherSystem(): WeatherHandle {
       dummy.updateMatrix();
       rippleMesh.setMatrixAt(i, dummy.matrix);
 
-      // Brief splash crown right when drop hits surface (first 24% of ripple life)
       if (progress < 0.24) {
         const sp = Math.sin((progress / 0.24) * Math.PI);
         dummy.position.set(rp.x, rp.y + sp * 0.045, rp.z);
@@ -256,20 +193,15 @@ export function createWeatherSystem(): WeatherHandle {
   };
 
   const dispose = () => {
-    dropGeo.dispose();
-    dropMat.dispose();
-    rippleGeo.dispose();
-    rippleMat.dispose();
-    splashGeo.dispose();
-    splashMat.dispose();
+    dropGeo.dispose(); dropMat.dispose();
+    rippleGeo.dispose(); rippleMat.dispose();
+    splashGeo.dispose(); splashMat.dispose();
   };
 
   return {
     group,
     getMode: () => mode,
-    setMode: (m) => {
-      mode = m;
-    },
+    setMode: (m) => { mode = m; },
     toggleMode: () => {
       mode = mode === 'storm' ? 'calm' : 'storm';
       return mode;
