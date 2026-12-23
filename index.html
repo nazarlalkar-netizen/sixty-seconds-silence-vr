@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="uk">
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -10,33 +10,33 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta
       name="description"
-      content="WebXR-игра для Meta Quest 3 «60 секунд тишины»: ночной ливень, реалистичное НЛО, пришельцы, вода, ткань, мягкие тела, хроно-граната и сюжетная глава Первый контакт."
+      content="WebXR-гра для Meta Quest 3 «60 секунд тишини»: українська озвучка, живі 3D-персонажі Женя, Віктор і Ярослав, AI-діалоги, реалістичне НЛО, повне тіло гравця та фізика часу."
     />
-    <title>60 секунд тишины — Первый контакт (WebXR)</title>
+    <title>60 секунд тиші — Перший контакт (WebXR)</title>
   </head>
   <body>
     <canvas
       id="scene-canvas"
-      aria-label="Интерактивная 3D-сцена «60 секунд тишины»: крыша в ночной ливень, техническая будка, мостик на вертолётную площадку и парящий объект в небе"
+      aria-label="Інтерактивна 3D-сцена: нічний дах, три живі персонажі, дощ, технічна будка, місток і реалістичне НЛО"
     ></canvas>
 
     <div id="sr-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
 
-    <!-- Cinematic mode selector entry overlay -->
+    <!-- Entry overlay -->
     <div id="entry-overlay" role="dialog" aria-labelledby="game-title" aria-describedby="game-subtitle">
       <div class="entry-card">
-        <p class="eyebrow">META QUEST 3 · WEBXR</p>
-        <h1 id="game-title">60 секунд тишины</h1>
+        <p class="eyebrow">META QUEST 3 · WEBXR · УКРАЇНСЬКА ВЕРСІЯ</p>
+        <h1 id="game-title">60 секунд тиші</h1>
         <p id="game-subtitle">
-          Ночной ливень. Застывшие обломки. Неизвестный объект над городом. Выбери режим и надень шлем — либо проверь сцену прямо на экране.
+          Нічна злива. Поруч Женя, Віктор і Ярослав — живі персонажі, які чують твій голос, сперечаються та реагують на кожен рух. Над дахом — невідомий об'єкт.
         </p>
 
-        <div class="mode-toggle-row" role="radiogroup" aria-label="Режим игры">
+        <div class="mode-toggle-row" role="radiogroup" aria-label="Режим гри">
           <button id="mode-story-btn" type="button" class="mode-pill is-active" data-mode="story">
-            Сюжет: Первый контакт
+            Сюжет: Перший контакт
           </button>
           <button id="mode-sandbox-btn" type="button" class="mode-pill" data-mode="sandbox">
-            Песочница
+            Пісочниця
           </button>
         </div>
 
@@ -50,25 +50,23 @@
             </svg>
             <span>ENTER VR</span>
           </button>
-
           <button id="start-screen-btn" type="button" class="btn btn-secondary">
-            Играть на экране
+            Грати на екрані
           </button>
         </div>
-
         <p id="xr-status" class="xr-status" aria-live="polite"></p>
       </div>
     </div>
 
-    <!-- Compact screen-mode HUD -->
+    <!-- Top HUD -->
     <header id="top-hud" class="hud-layer" hidden>
       <div class="hud-brand">
-        <span class="hud-title">60 секунд тишины</span>
+        <span class="hud-title">60 секунд тиші</span>
         <span id="hud-mode-badge" class="hud-badge" data-mode="frozen">ПАУЗА</span>
         <span id="hud-game-mode" class="hud-subbadge">СЮЖЕТ</span>
       </div>
       <div class="hud-top-actions">
-        <button id="audio-toggle-btn" type="button" class="hud-icon-btn" aria-pressed="true" aria-label="Отключить звук">
+        <button id="audio-toggle-btn" type="button" class="hud-icon-btn" aria-pressed="true" aria-label="Вимкнути звук">
           <svg id="audio-icon-on" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
             <path d="M11 5L6 9H3v6h3l5 4V5z" />
             <path d="M15.5 8.5a5 5 0 0 1 0 7" />
@@ -83,14 +81,29 @@
       </div>
     </header>
 
-    <!-- Story Radio Subtitles -->
+    <!-- Ukrainian dialogue / radio subtitles -->
     <div id="subtitle-bar" class="subtitle-bar" hidden aria-live="polite">
       <span id="subtitle-speaker" class="subtitle-speaker"></span>
       <span id="subtitle-text" class="subtitle-text"></span>
     </div>
 
+    <!-- Bottom HUD + AI Voice/Text Chat -->
     <footer id="bottom-hud" class="hud-layer" hidden>
-      <div class="watch-dock" aria-label="Управление временем">
+      <form id="chat-form" class="chat-bar" aria-label="Спілкування з персонажами">
+        <button id="mic-btn" type="button" class="hud-btn hud-btn-mic" aria-pressed="false" aria-label="Утримувати для голосового повідомлення">
+          МІКР.
+        </button>
+        <input
+          id="chat-input"
+          type="text"
+          class="chat-input"
+          placeholder="Скажи щось Жені, Віктору чи Ярославу…"
+          autocomplete="off"
+        />
+        <button id="chat-send-btn" type="submit" class="hud-btn hud-btn-accent">НАДІСЛ.</button>
+      </form>
+
+      <div class="watch-dock" aria-label="Керування часом і рухом">
         <div class="watch-readout">
           <span class="watch-label">ТАЙМЕР</span>
           <span id="watch-time" class="watch-digits">60.0</span>
@@ -98,22 +111,21 @@
 
         <div class="watch-controls">
           <button id="time-toggle-btn" type="button" class="hud-btn hud-btn-play">ПУСК</button>
-          <button id="rewind-btn" type="button" class="hud-btn">ОТМОТКА</button>
-          <button id="spot-mode-btn" type="button" class="hud-btn" aria-label="Переключить режим точечного луча">
-            ЛУЧ: ЗАМ.
-          </button>
-          <button id="weather-btn" type="button" class="hud-btn">ЛИВЕНЬ</button>
+          <button id="rewind-btn" type="button" class="hud-btn">ВІДМОТКА</button>
+          <button id="jump-btn" type="button" class="hud-btn">СТРИБОК</button>
+          <button id="spot-mode-btn" type="button" class="hud-btn">ПРОМІНЬ: ЗАМ.</button>
+          <button id="weather-btn" type="button" class="hud-btn">ЗЛИВА</button>
         </div>
       </div>
 
       <p class="screen-hint">
-        <kbd>WASD</kbd> Ходьба · <kbd>Пробел</kbd> Пуск/Пауза · <kbd>R</kbd> Отмотка · <kbd>Q</kbd>/<kbd>E</kbd>/<kbd>Z</kbd> Луч времени · <kbd>F</kbd> Фонарик · Потяни предмет мышью
+        <kbd>WASD</kbd> Ходьба · <kbd>Пробіл</kbd> Стрибок · <kbd>T</kbd> Час · <kbd>R</kbd> Відмотка · <kbd>F</kbd> Ліхтарик · <kbd>Q/E/Z</kbd> Промінь
       </p>
     </footer>
 
     <div id="loading-overlay" class="loading-overlay" aria-live="polite">
       <div class="loading-spinner" aria-hidden="true"></div>
-      <p>Инициализация физики, дождя и сцены…</p>
+      <p>Завантаження 3D-персонажів, фізики та озвучки…</p>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

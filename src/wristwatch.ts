@@ -27,7 +27,6 @@ export function createWristwatch(): WristwatchHandle {
   group.add(strap);
 
   group.add(new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.041, 0.018, 24), casingMat));
-
   const ringMat = new THREE.MeshBasicMaterial({ color: '#9dc4de' });
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.039, 0.0022, 6, 28), ringMat);
   ring.rotation.x = Math.PI / 2;
@@ -71,14 +70,8 @@ export function createWristwatch(): WristwatchHandle {
     updateDisplay: (remaining, limit, mode, spotMode) => {
       toggleBtn.getWorldPosition(toggleButtonWorldPos);
       rewindBtn.getWorldPosition(rewindButtonWorldPos);
-      if (tToggle > 0) {
-        tToggle -= 0.016;
-        toggleBtn.position.x = 0.042;
-      } else toggleBtn.position.x = 0.048;
-      if (tRewind > 0) {
-        tRewind -= 0.016;
-        rewindBtn.position.x = 0.042;
-      } else rewindBtn.position.x = 0.048;
+      if (tToggle > 0) { tToggle -= 0.016; toggleBtn.position.x = 0.042; } else toggleBtn.position.x = 0.048;
+      if (tRewind > 0) { tRewind -= 0.016; rewindBtn.position.x = 0.042; } else rewindBtn.position.x = 0.048;
 
       const accent = mode === 'running' ? (remaining < 10 ? '#e8a24a' : '#e07a72') : mode === 'rewinding' ? '#e8a24a' : '#9dc4de';
       ringMat.color.set(accent);
@@ -110,27 +103,19 @@ export function createWristwatch(): WristwatchHandle {
 
       ctx.fillStyle = accent;
       ctx.font = '700 20px system-ui, sans-serif';
-      ctx.fillText(mode === 'running' ? 'ХОД' : mode === 'rewinding' ? 'ОТМОТКА' : 'ПАУЗА', 128, 178);
+      ctx.fillText(mode === 'running' ? 'ХІД' : mode === 'rewinding' ? 'ВІДМОТ.' : 'ПАУЗА', 128, 178);
 
-      const spotLabel = spotMode === 'freeze' ? 'ЛУЧ: ЗАМОР.' : spotMode === 'accelerate' ? 'ЛУЧ: УСКОР.' : 'ЛУЧ: ОТМОТ.';
+      const spotLabel = spotMode === 'freeze' ? 'ПРОМІНЬ: ЗАМ.' : spotMode === 'accelerate' ? 'ПРОМІНЬ: ПРИСК.' : 'ПРОМІНЬ: ВІДМ.';
       ctx.fillStyle = 'rgba(195,212,226,0.82)';
-      ctx.font = '600 16px ui-monospace, monospace';
+      ctx.font = '600 14px ui-monospace, monospace';
       ctx.fillText(spotLabel, 128, 210);
-      ctx.fillText('ПУСК / СБРОС', 128, 78);
+      ctx.fillText('ПУСК / СКИД', 128, 78);
       tex.needsUpdate = true;
     },
     pressFeedback: (w) => {
       if (w === 'toggle') tToggle = 0.16;
       else tRewind = 0.16;
     },
-    dispose: () => {
-      tex.dispose();
-      group.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          (obj.material as THREE.Material).dispose();
-        }
-      });
-    },
+    dispose: () => { tex.dispose(); },
   };
 }

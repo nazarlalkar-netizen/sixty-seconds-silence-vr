@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createAliensSystem } from './aliens';
 import { SilenceAudioEngine } from './audio';
+import { createCharactersSystem } from './characters';
 import { createChronoDomeSystem } from './chrono';
 import { createClothSystem } from './cloth';
 import { createEnvironment } from './environment';
 import { createFxSystem } from './fx';
 import { createHoloPanel, type HoloAction } from './holopanel';
+import { NpcBrainClient, type CharacterId, type NpcBrainResponse } from './npcBrain';
 import { createPhysicsWorld, type PhysicsProp } from './physics';
+import { createPlayerAvatar } from './playerAvatar';
 import { createStoryDirector } from './story';
 import { createProceduralTextures } from './textures';
 import type { DifficultyId, GameMode, RadioSubtitle, TimeMode } from './types';
@@ -24,12 +27,13 @@ interface DebugApi {
   setDifficulty: (d: DifficultyId) => void;
   setGameMode: (g: GameMode) => void;
   triggerAction: (a: HoloAction) => void;
+  askNpc: (text: string, who?: CharacterId) => Promise<NpcBrainResponse | null>;
   dismissOverlay: () => void;
-  spawnChronoAt: (pos: [number, number, number]) => void;
+  jump: () => void;
   getState: () => {
     mode: TimeMode;
     gameMode: GameMode;
-    storyStage: string;
+    charactersLoaded: boolean;
     ufoState: string;
     aliensVisible: boolean;
     weather: string;
@@ -62,6 +66,7 @@ async function bootstrap(): Promise<void> {
   const watchTimeEl = document.getElementById('watch-time') as HTMLSpanElement;
   const timeToggleBtn = document.getElementById('time-toggle-btn') as HTMLButtonElement;
   const rewindBtn = document.getElementById('rewind-btn') as HTMLButtonElement;
+  const jumpBtn = document.getElementById('jump-btn') as HTMLButtonElement;
   const spotModeBtn = document.getElementById('spot-mode-btn') as HTMLButtonElement;
   const weatherBtn = document.getElementById('weather-btn') as HTMLButtonElement;
   const audioToggleBtn = document.getElementById('audio-toggle-btn') as HTMLButtonElement;
@@ -70,9 +75,14 @@ async function bootstrap(): Promise<void> {
   const subtitleBar = document.getElementById('subtitle-bar') as HTMLDivElement;
   const subtitleSpeaker = document.getElementById('subtitle-speaker') as HTMLSpanElement;
   const subtitleText = document.getElementById('subtitle-text') as HTMLSpanElement;
+  const chatForm = document.getElementById('chat-form') as HTMLFormElement;
+  const chatInput = document.getElementById('chat-input') as HTMLInputElement;
+  const micBtn = document.getElementById('mic-btn') as HTMLButtonElement;
 
   let gameMode: GameMode = 'story';
   let activeSub: RadioSubtitle | null = null;
+  let desktopJumpVel = 0;
+  let desktopGrounded = true;
 
   const showSubtitle = (sub: RadioSubtitle | null) => {
     activeSub = sub;
@@ -91,35 +101,39 @@ async function bootstrap(): Promise<void> {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.xr.enabled = true;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#090d14');
-  scene.fog = new THREE.FogExp2('#0e131b', 0.0085);
+  scene.fog = new THREE.FogExp2('#0e131b', 0.008);
 
   const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 600);
-  camera.position.set(0.5, 1.76, 3.35);
+  camera.position.set(0.35, 1.72, 3.65);
+
+  // Spatial 3D audio listener for character voices & lip-sync!
+  const audioListener = new THREE.AudioListener();
+  camera.add(audioListener);
 
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   controls.dampingFactor = 0.06;
-  controls.target.set(-0.2, 2.0, -5.8);
-  controls.minDistance = 0.9;
+  controls.target.set(0.0, 1.55, -2.5);
+  controls.minDistance = 0.8;
   controls.maxDistance = 16;
   controls.maxPolarAngle = Math.PI * 0.58;
   controls.update();
 
-  // Realistic overcast moonlight key + warm urban hemisphere bounce
-  const keyLight = new THREE.DirectionalLight('#b9cde0', 2.15);
-  keyLight.position.set(-14, 28, 12);
+  // Realistic moonlight key + warm urban hemisphere bounce
+  const keyLight = new THREE.DirectionalLight('#bfd2e5', 2.25);
+  keyLight.position.set(-14, 28, 14);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(1024, 1024);
   keyLight.shadow.camera.near = 6;
   keyLight.shadow.camera.far = 90;
-  const sc = 15;
+  const sc = 16;
   keyLight.shadow.camera.left = -sc;
   keyLight.shadow.camera.right = sc;
   keyLight.shadow.camera.top = sc;
@@ -127,7 +141,7 @@ async function bootstrap(): Promise<void> {
   keyLight.shadow.bias = -0.0007;
   scene.add(keyLight);
 
-  const hemiLight = new THREE.HemisphereLight('#566d85', '#2a221c', 1.12);
+  const hemiLight = new THREE.HemisphereLight('#5e758d', '#2b221c', 1.18);
   scene.add(hemiLight);
 
   const textures = createProceduralTextures(renderer);
@@ -156,17 +170,18 @@ async function bootstrap(): Promise<void> {
   const chrono = createChronoDomeSystem();
   scene.add(chrono.group);
 
+  const playerAvatar = createPlayerAvatar();
+  scene.add(playerAvatar.group);
+
   const audio = new SilenceAudioEngine();
   const watch = createWristwatch();
   const holoPanel = createHoloPanel();
   scene.add(holoPanel.group);
-
-  const story = createStoryDirector(ufo, aliens, env, audio);
+  const npcBrain = new NpcBrainClient();
 
   let syncHud: () => void = () => undefined;
-  const xrPulseRef: { fn: (h: 'left' | 'right' | 'both', i: number, d: number) => void } = {
-    fn: () => undefined,
-  };
+  const xrPulseRef: { fn: (h: 'left' | 'right' | 'both', i: number, d: number) => void } = { fn: () => undefined };
+  let charsRef: ReturnType<typeof createCharactersSystem> | null = null;
 
   const physics = await createPhysicsWorld(
     env.staticColliders,
@@ -181,18 +196,25 @@ async function bootstrap(): Promise<void> {
       onImpact: (evt) => {
         const k = evt.kindA !== 'static' ? evt.kindA : evt.kindB;
         if (k !== 'static') audio.playImpact(k, evt.speed);
+        // Alert aliens when objects hit nearby!
+        if (evt.speed > 2.2) {
+          aliens.distractAt(new THREE.Vector3(evt.x, evt.y, evt.z), 5.0);
+        }
         xrPulseRef.fn('both', Math.min(0.8, evt.speed / 10), 40);
       },
       onShatter: () => {
         audio.playGlassShatter();
+        charsRef?.notifyGlassBreak();
         xrPulseRef.fn('both', 0.85, 100);
       },
       onFlareAlert: (pos) => {
         aliens.distractAt(pos, 8.0);
-        showSubtitle({ speaker: 'СИГНАЛ', text: 'Яркая шашка отвлекла пришельцев!', ttl: 3.5 });
+        charsRef?.notifyFlare();
       },
       onModeChange: (mode) => {
         audio.setTimeMode(mode);
+        if (mode === 'frozen') charsRef?.notifyTimeEvent('freeze');
+        if (mode === 'rewinding') charsRef?.notifyTimeEvent('rewind');
         holoPanel.updateState(gameMode, physics.getDifficulty(), mode, weather.getMode());
         syncHud();
       },
@@ -203,6 +225,15 @@ async function bootstrap(): Promise<void> {
     },
   );
   scene.add(physics.group);
+
+  // 3 Living GLB Characters (Zhenya, Viktor, Yaroslav) with ARKit lip-sync & spatial Ukrainian audio!
+  const characters = createCharactersSystem(audioListener, physics, (speaker, text, ttl = 5.5) => {
+    showSubtitle({ speaker, text, ttl });
+  });
+  charsRef = characters;
+  scene.add(characters.group);
+
+  const story = createStoryDirector(ufo, aliens, env, audio, characters);
 
   const applyGameMode = (next: GameMode) => {
     gameMode = next;
@@ -220,52 +251,89 @@ async function bootstrap(): Promise<void> {
     syncHud();
   };
 
+  const applyNpcResponse = (res: NpcBrainResponse | null) => {
+    if (!res || !res.ok) {
+      showSubtitle({ speaker: 'СИСТЕМА', text: 'Не вдалося зв’язатися з ШІ — спробуй ще раз.', ttl: 3.5 });
+      return;
+    }
+    characters.commandAction(res.target_character, res.action, res.target_object, res.emotion);
+    if (res.audio_base64) {
+      characters.speakAudioBase64(res.target_character, res.audio_base64, res.reply, res.emotion);
+    } else {
+      characters.speakClip(res.target_character, res.fallback_clip || 'greet', res.reply, res.emotion);
+    }
+  };
+
+  const askAiByText = async (text: string, forcedChar?: CharacterId): Promise<NpcBrainResponse | null> => {
+    const clean = text.trim();
+    if (!clean) return null;
+    audio.unlock();
+    const look = new THREE.Vector3();
+    camera.getWorldDirection(look);
+    const pPos = xrRig.isPresenting() ? xrRig.getPlayerPosition() : camera.position;
+    const preferred = forcedChar ?? characters.getNearestOrGazed(pPos, look);
+    const res = await npcBrain.ask({
+      preferredCharacter: preferred,
+      text: clean,
+      worldContext: {
+        ufo_state: ufo.getState(),
+        aliens_visible: aliens.isAnyVisible(),
+        time_mode: physics.getTimeMode(),
+        weather: weather.getMode(),
+        player_pos: [Number(pPos.x.toFixed(1)), Number(pPos.y.toFixed(1)), Number(pPos.z.toFixed(1))],
+      },
+    });
+    applyNpcResponse(res);
+    return res;
+  };
+
+  const handlePttStart = async () => {
+    audio.unlock();
+    micBtn.setAttribute('aria-pressed', 'true');
+    const ok = await npcBrain.startPushToTalk();
+    if (!ok) {
+      micBtn.setAttribute('aria-pressed', 'false');
+      showSubtitle({ speaker: 'МІКРОФОН', text: 'Надай доступ до мікрофона або скористайся текстовим чатом нижче.', ttl: 4.0 });
+    }
+  };
+
+  const handlePttStop = async () => {
+    micBtn.setAttribute('aria-pressed', 'false');
+    if (!npcBrain.isRecording()) return;
+    const look = new THREE.Vector3();
+    camera.getWorldDirection(look);
+    const pPos = xrRig.isPresenting() ? xrRig.getPlayerPosition() : camera.position;
+    const res = await npcBrain.stopPushToTalkAndAsk(characters.getNearestOrGazed(pPos, look), {
+      ufo_state: ufo.getState(),
+      aliens_visible: aliens.isAnyVisible(),
+      time_mode: physics.getTimeMode(),
+      weather: weather.getMode(),
+    });
+    applyNpcResponse(res);
+  };
+
   const handleHoloAction = (action: HoloAction) => {
     audio.unlock();
     audio.playUiClick(true);
     const spawnBase = new THREE.Vector3(-0.4 + (Math.random() - 0.5) * 1.4, 1.5, -2.0);
     switch (action) {
-      case 'mode_story':
-        applyGameMode('story');
-        break;
-      case 'mode_sandbox':
-        applyGameMode('sandbox');
-        break;
+      case 'mode_story': applyGameMode('story'); break;
+      case 'mode_sandbox': applyGameMode('sandbox'); break;
       case 'story':
       case 'realism':
       case 'hardcore':
         physics.setDifficulty(action);
         break;
-      case 'toggle_time':
-        physics.toggleRunPause();
-        break;
-      case 'rewind':
-        physics.startRewind();
-        break;
-      case 'spawn_water':
-        physics.spawnDynamicProp('water_bottle', spawnBase);
-        break;
-      case 'spawn_cloth':
-        cloth.spawnCloth(`spawned_rag_${Date.now()}`, 'rag', spawnBase);
-        break;
-      case 'spawn_soft':
-        physics.spawnDynamicProp('gel_ball', spawnBase);
-        break;
-      case 'spawn_glass':
-        physics.spawnDynamicProp('glass_bottle', spawnBase);
-        break;
-      case 'spawn_extinguisher':
-        physics.spawnDynamicProp('extinguisher', spawnBase);
-        break;
-      case 'spawn_flashlight':
-        physics.spawnDynamicProp('flashlight', spawnBase);
-        break;
-      case 'spawn_flare':
-        physics.spawnDynamicProp('flare', spawnBase);
-        break;
-      case 'spawn_chrono':
-        physics.spawnDynamicProp('chrono_grenade', spawnBase);
-        break;
+      case 'toggle_time': physics.toggleRunPause(); break;
+      case 'rewind': physics.startRewind(); break;
+      case 'spawn_water': physics.spawnDynamicProp('water_bottle', spawnBase); break;
+      case 'spawn_cloth': cloth.spawnCloth(`spawned_rag_${Date.now()}`, 'rag', spawnBase); break;
+      case 'spawn_soft': physics.spawnDynamicProp('gel_ball', spawnBase); break;
+      case 'spawn_glass': physics.spawnDynamicProp('glass_bottle', spawnBase); break;
+      case 'spawn_extinguisher': physics.spawnDynamicProp('extinguisher', spawnBase); break;
+      case 'spawn_flashlight': physics.spawnDynamicProp('flashlight', spawnBase); break;
+      case 'spawn_flare': physics.spawnDynamicProp('flare', spawnBase); break;
+      case 'spawn_chrono': physics.spawnDynamicProp('chrono_grenade', spawnBase); break;
       case 'clear_spawned':
         physics.clearSpawnedProps();
         cloth.clearDynamic();
@@ -273,19 +341,16 @@ async function bootstrap(): Promise<void> {
         fx.clear();
         chrono.clear();
         break;
-      case 'event_flyover':
-        ufo.setBehavior('flyover');
-        break;
-      case 'event_aliens':
-        aliens.spawnSquad(-27.5);
-        break;
+      case 'event_flyover': ufo.setBehavior('flyover'); break;
+      case 'event_aliens': aliens.spawnSquad(-27.5); break;
       case 'event_scan':
         ufo.setBehavior('scan');
+        characters.notifyUfoState('scan');
         break;
       case 'toggle_weather': {
         const w = weather.toggleMode();
         audio.setWeather(w);
-        weatherBtn.textContent = w === 'storm' ? 'ЛИВЕНЬ' : 'ШТИЛЬ';
+        weatherBtn.textContent = w === 'storm' ? 'ЗЛИВА' : 'ШТИЛЬ';
         holoPanel.updateState(gameMode, physics.getDifficulty(), physics.getTimeMode(), w);
         break;
       }
@@ -297,36 +362,34 @@ async function bootstrap(): Promise<void> {
     onBeaconPressed: () => story.onBeaconPressed(),
     onThaw: () => audio.playThawShimmer(),
     onSpotCast: () => audio.playUiClick(true),
+    onPttStart: () => void handlePttStart(),
+    onPttStop: () => void handlePttStop(),
     onSessionChange: (presenting) => {
       entryOverlay.hidden = presenting;
       topHud.hidden = presenting;
       bottomHud.hidden = presenting;
     },
-    onError: (msg) => {
-      xrStatus.textContent = msg;
-    },
+    onError: (msg) => { xrStatus.textContent = msg; },
   });
   xrPulseRef.fn = xrRig.pulseHand;
   scene.add(xrRig.playerRig);
 
-  // Sync HUD
-  const spotLabelMap = { freeze: 'ЛУЧ: ЗАМ.', accelerate: 'ЛУЧ: УСКОР.', rewind: 'ЛУЧ: ОТМ.' };
+  const spotLabelMap = { freeze: 'ПРОМІНЬ: ЗАМ.', accelerate: 'ПРОМІНЬ: ПРИСК.', rewind: 'ПРОМІНЬ: ВІДМ.' };
   syncHud = () => {
     const m = physics.getTimeMode();
     watchTimeEl.textContent = physics.getRemainingTime().toFixed(1);
     watchTimeEl.dataset.mode = m;
     hudModeBadge.dataset.mode = m;
-    hudModeBadge.textContent = m === 'running' ? 'ХОД' : m === 'rewinding' ? 'ОТМОТКА' : 'ПАУЗА';
-    hudGameMode.textContent = gameMode === 'story' ? 'СЮЖЕТ' : 'ПЕСОЧНИЦА';
+    hudModeBadge.textContent = m === 'running' ? 'ХІД' : m === 'rewinding' ? 'ВІДМОТ.' : 'ПАУЗА';
+    hudGameMode.textContent = gameMode === 'story' ? 'СЮЖЕТ' : 'ПІСОЧНИЦЯ';
     timeToggleBtn.dataset.running = String(m === 'running');
-    timeToggleBtn.textContent = m === 'running' ? 'ЗАМОРОЗИТЬ' : 'ПУСК';
+    timeToggleBtn.textContent = m === 'running' ? 'ПАУЗА' : 'ПУСК';
     spotModeBtn.textContent = spotLabelMap[xrRig.getSpotMode()];
   };
 
   applyGameMode('story');
-  ufo.setBehavior('patrol'); // Visible silhouette ominously drifting behind clouds on entry shot!
+  ufo.setBehavior('patrol');
 
-  // Entry mode toggle listeners
   modeStoryBtn.addEventListener('click', () => applyGameMode('story'));
   modeSandboxBtn.addEventListener('click', () => applyGameMode('sandbox'));
 
@@ -338,26 +401,28 @@ async function bootstrap(): Promise<void> {
   };
   const triggerVr = async () => {
     audio.unlock();
+    // Request mic permission BEFORE entering immersive-vr (Quest 3 Browser requirement!)
+    await npcBrain.requestMicrophonePermission();
     const ok = await xrRig.startSession();
     if (!ok) enterScreenMode();
+  };
+
+  const triggerDesktopJump = () => {
+    if (xrRig.isPresenting()) {
+      xrRig.triggerJump();
+    } else if (desktopGrounded) {
+      desktopJumpVel = 5.4;
+      desktopGrounded = false;
+    }
   };
 
   enterVrBtn.addEventListener('click', () => void triggerVr());
   hudVrBtn.addEventListener('click', () => void triggerVr());
   startScreenBtn.addEventListener('click', enterScreenMode);
-  timeToggleBtn.addEventListener('click', () => {
-    audio.unlock();
-    physics.toggleRunPause();
-  });
-  rewindBtn.addEventListener('click', () => {
-    audio.unlock();
-    physics.startRewind();
-  });
-  spotModeBtn.addEventListener('click', () => {
-    audio.unlock();
-    xrRig.cycleSpotMode();
-    syncHud();
-  });
+  timeToggleBtn.addEventListener('click', () => { audio.unlock(); physics.toggleRunPause(); });
+  rewindBtn.addEventListener('click', () => { audio.unlock(); physics.startRewind(); });
+  jumpBtn.addEventListener('click', triggerDesktopJump);
+  spotModeBtn.addEventListener('click', () => { audio.unlock(); xrRig.cycleSpotMode(); syncHud(); });
   weatherBtn.addEventListener('click', () => handleHoloAction('toggle_weather'));
   audioToggleBtn.addEventListener('click', () => {
     audio.unlock();
@@ -368,13 +433,28 @@ async function bootstrap(): Promise<void> {
     audioIconOff.toggleAttribute('hidden', !m);
   });
 
-  // Desktop keyboard walking (WASD) + shortcuts!
+  micBtn.addEventListener('pointerdown', () => void handlePttStart());
+  micBtn.addEventListener('pointerup', () => void handlePttStop());
+  micBtn.addEventListener('pointerleave', () => { if (npcBrain.isRecording()) void handlePttStop(); });
+
+  chatForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = chatInput.value.trim();
+    if (!text) return;
+    chatInput.value = '';
+    void askAiByText(text);
+  });
+
+  // Keyboard shortcuts (Space = JUMP, T = Pause/Play Time, R = Rewind, F = Flashlight)
   const keys = new Set<string>();
   window.addEventListener('keydown', (e) => {
+    if (document.activeElement === chatInput) return;
     keys.add(e.code);
     if (!entryOverlay.hidden) return;
     if (e.code === 'Space') {
       e.preventDefault();
+      triggerDesktopJump();
+    } else if (e.code === 'KeyT') {
       audio.unlock();
       physics.toggleRunPause();
     } else if (e.code === 'KeyR') {
@@ -382,20 +462,13 @@ async function bootstrap(): Promise<void> {
     } else if (e.code === 'KeyF') {
       const fl = physics.props.find((p) => p.kind === 'flashlight');
       if (fl) physics.togglePropGadget(fl);
-    } else if (e.code === 'KeyQ') {
-      xrRig.setSpotMode('freeze');
-      syncHud();
-    } else if (e.code === 'KeyE') {
-      xrRig.setSpotMode('accelerate');
-      syncHud();
-    } else if (e.code === 'KeyZ') {
-      xrRig.setSpotMode('rewind');
-      syncHud();
-    }
+    } else if (e.code === 'KeyQ') { xrRig.setSpotMode('freeze'); syncHud(); }
+    else if (e.code === 'KeyE') { xrRig.setSpotMode('accelerate'); syncHud(); }
+    else if (e.code === 'KeyZ') { xrRig.setSpotMode('rewind'); syncHud(); }
   });
   window.addEventListener('keyup', (e) => keys.delete(e.code));
 
-  // Desktop/Mobile pointer drag-and-throw + holo panel + transmitter clicks
+  // Pointer drag/throw + holo panel + transmitter clicks
   const pointer = new THREE.Vector2();
   const raycaster = new THREE.Raycaster();
   const dragPlane = new THREE.Plane();
@@ -421,21 +494,15 @@ async function bootstrap(): Promise<void> {
       story.onBeaconPressed();
       return;
     }
-
     const hHits = raycaster.intersectObjects(holoPanel.buttonMeshes, false);
     if (hHits.length > 0) {
       const act = holoPanel.getActionByMesh(hHits[0].object);
-      if (act) {
-        handleHoloAction(act);
-        return;
-      }
+      if (act) { handleHoloAction(act); return; }
     }
-
     const pHits = raycaster.intersectObjects(physics.hitMeshes, false);
     if (pHits.length > 0) {
       const p = physics.getPropByMesh(pHits[0].object);
       if (p) {
-        // Right-click on desktop casts Spot-Time Ray directly!
         if (e.button === 2) {
           physics.applySpotTime(p, xrRig.getSpotMode());
           audio.playUiClick(true);
@@ -446,9 +513,7 @@ async function bootstrap(): Promise<void> {
         const dir = new THREE.Vector3();
         camera.getWorldDirection(dir);
         dragPlane.setFromNormalAndCoplanarPoint(dir.negate(), p.mesh.position);
-        if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
-          dragOffset.copy(p.mesh.position).sub(dragIntersect);
-        }
+        if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) dragOffset.copy(p.mesh.position).sub(dragIntersect);
         ptrSamples.length = 0;
         ptrSamples.push({ pos: p.mesh.position.clone(), time: elapsed });
         physics.grabProp(p, 'pointer');
@@ -457,7 +522,6 @@ async function bootstrap(): Promise<void> {
     }
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-
   canvas.addEventListener('pointermove', (e) => {
     if (!entryOverlay.hidden || xrRig.isPresenting()) return;
     updatePointer(e);
@@ -474,7 +538,6 @@ async function bootstrap(): Promise<void> {
     const hh = raycaster.intersectObjects(holoPanel.buttonMeshes, false);
     holoPanel.setHoveredAction(hh.length > 0 ? holoPanel.getActionByMesh(hh[0].object) : null);
   });
-
   const endDrag = () => {
     if (!dragged) return;
     const vel = new THREE.Vector3();
@@ -485,6 +548,7 @@ async function bootstrap(): Promise<void> {
       if (dt > 0.015) vel.copy(b.pos).sub(a.pos).divideScalar(dt).multiplyScalar(0.85);
     }
     physics.releaseProp(dragged, vel);
+    if (vel.length() > 2.2) characters.notifyThrownProp(dragged);
     dragged = null;
     controls.enabled = true;
   };
@@ -499,7 +563,6 @@ async function bootstrap(): Promise<void> {
 
   loadingOverlay.classList.add('is-hidden');
 
-  // Automated test/inspection hook
   window.__SILENCE_DEBUG__ = {
     setCamera: (pos, target) => {
       camera.position.set(pos[0], pos[1], pos[2]);
@@ -510,12 +573,13 @@ async function bootstrap(): Promise<void> {
     setDifficulty: (d) => physics.setDifficulty(d),
     setGameMode: applyGameMode,
     triggerAction: handleHoloAction,
+    askNpc: askAiByText,
     dismissOverlay: enterScreenMode,
-    spawnChronoAt: (pos) => chrono.spawnDome(new THREE.Vector3(pos[0], pos[1], pos[2]), 3.5, 16),
+    jump: triggerDesktopJump,
     getState: () => ({
       mode: physics.getTimeMode(),
       gameMode,
-      storyStage: story.getStage(),
+      charactersLoaded: characters.isLoaded(),
       ufoState: ufo.getState(),
       aliensVisible: aliens.isAnyVisible(),
       weather: weather.getMode(),
@@ -535,7 +599,7 @@ async function bootstrap(): Promise<void> {
     lastMs = nowMs;
     elapsed += dt;
 
-    // Desktop WASD walkthrough
+    // Desktop WASD + Jump
     if (!xrRig.isPresenting() && entryOverlay.hidden) {
       let fw = 0;
       let st = 0;
@@ -548,11 +612,7 @@ async function bootstrap(): Promise<void> {
         fwd.y = 0;
         fwd.normalize();
         rgt.crossVectors(fwd, THREE.Object3D.DEFAULT_UP).normalize();
-        const move = new THREE.Vector3()
-          .addScaledVector(fwd, fw)
-          .addScaledVector(rgt, st)
-          .normalize()
-          .multiplyScalar(3.6 * dt);
+        const move = new THREE.Vector3().addScaledVector(fwd, fw).addScaledVector(rgt, st).normalize().multiplyScalar(3.6 * dt);
         const nx = camera.position.x + move.x;
         const nz = camera.position.z + move.z;
         if (!env.isPositionBlocked(nx, nz, 0.35)) {
@@ -562,12 +622,22 @@ async function bootstrap(): Promise<void> {
           controls.target.z += move.z;
         }
       }
+
+      const eyeFloor = env.sampleGroundHeight(camera.position.x, camera.position.z) + 1.68;
+      if (!desktopGrounded || camera.position.y > eyeFloor + 0.01) {
+        desktopJumpVel -= 13.5 * dt;
+        camera.position.y += desktopJumpVel * dt;
+        if (camera.position.y <= eyeFloor) {
+          camera.position.y = eyeFloor;
+          desktopJumpVel = 0;
+          desktopGrounded = true;
+        }
+      }
       controls.update();
     }
 
     const playerPos = xrRig.isPresenting() ? xrRig.getPlayerPosition() : camera.position;
-    const ufoDist = ufo.getDistanceTo(playerPos);
-    const ufoProx = THREE.MathUtils.clamp(1 - ufoDist / 85, 0.1, 1);
+    const ufoProx = THREE.MathUtils.clamp(1 - ufo.getDistanceTo(playerPos) / 85, 0.1, 1);
 
     audio.update(dt, physics.getRemainingTime(), ufoProx);
     const pulse = audio.getUfoPulseLevel();
@@ -592,9 +662,23 @@ async function bootstrap(): Promise<void> {
     cloth.update(elapsed, dt, tMode, scanInfo.downwashStrength, domes, env.sampleGroundHeight);
     fx.update(dt, tMode, domes);
     physics.update(dt, elapsed, domes);
-    water.update(dt, physics.getWaterEmitters(), tMode, domes, env.sampleGroundHeight);
+
+    const waterEmitters = physics.getWaterEmitters();
+    if (waterEmitters.length > 0 && tMode === 'running') {
+      characters.notifyWaterSplash(waterEmitters[0].mouthWorldPos);
+    }
+    water.update(dt, waterEmitters, tMode, domes, env.sampleGroundHeight);
+    characters.update(elapsed, dt, tMode, playerPos, ufo.position, scanInfo.active);
+
     holoPanel.update(elapsed);
     xrRig.update(elapsed, dt, pulse, scanProx);
+
+    const ht = xrRig.getHandTransforms();
+    playerAvatar.update(
+      dt, elapsed, camera, xrRig.playerRig, ht.moveSpeed, ht.verticalVel, ht.grounded,
+      xrRig.isPresenting(), ht.leftPos, ht.leftQuat, ht.rightPos, ht.rightQuat, ht.leftFingers, ht.rightFingers,
+    );
+
     watch.updateDisplay(physics.getRemainingTime(), physics.getTimeLimit(), tMode, xrRig.getSpotMode());
 
     if (nowMs - lastHudMs > 80) {
@@ -607,6 +691,8 @@ async function bootstrap(): Promise<void> {
 
   window.addEventListener('beforeunload', () => {
     xrRig.dispose();
+    playerAvatar.dispose();
+    characters.dispose();
     physics.dispose();
     chrono.dispose();
     fx.dispose();

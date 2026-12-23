@@ -3,6 +3,7 @@ import type { ClothSystemHandle } from './cloth';
 import type { EnvironmentHandle } from './environment';
 import type { HoloAction, HoloPanelHandle } from './holopanel';
 import type { PhysicsProp, PhysicsWorldHandle } from './physics';
+import type { FingerInputs } from './playerAvatar';
 import { DIFFICULTIES, type SpotTimeAction } from './types';
 import type { WristwatchHandle } from './wristwatch';
 
@@ -25,19 +26,18 @@ interface HandRig {
   controller: THREE.XRTargetRaySpace;
   grip: THREE.XRGripSpace;
   rayLine: THREE.Line;
-  auraUniforms: { uTime: { value: number }; uThaw: { value: number }; uPulse: { value: number } };
-  auraMesh: THREE.Mesh;
   worldPos: THREE.Vector3;
+  worldQuat: THREE.Quaternion;
+  fingers: FingerInputs;
   inputSource: XRInputSource | null;
   grabbedProp: PhysicsProp | null;
   grabbedCloth: boolean;
   grabOffsetLocal: THREE.Vector3;
   grabQuatOffset: THREE.Quaternion;
   samples: VelocitySample[];
-  prevAX: boolean;
-  prevBY: boolean;
+  prevBtn4: boolean;
+  prevBtn5: boolean;
   prevThumbClick: boolean;
-  prevTriggerDown: boolean;
   prevHoloPoke: boolean;
   prevWristToggle: boolean;
   prevWristRewind: boolean;
@@ -46,61 +46,28 @@ interface HandRig {
 export interface XrRigHandle {
   playerRig: THREE.Group;
   getPlayerPosition: () => THREE.Vector3;
+  getLookDirection: () => THREE.Vector3;
+  getHandTransforms: () => {
+    leftPos: THREE.Vector3 | null;
+    leftQuat: THREE.Quaternion | null;
+    rightPos: THREE.Vector3 | null;
+    rightQuat: THREE.Quaternion | null;
+    leftFingers: FingerInputs;
+    rightFingers: FingerInputs;
+    moveSpeed: number;
+    verticalVel: number;
+    grounded: boolean;
+  };
   getSpotMode: () => SpotTimeAction;
   setSpotMode: (m: SpotTimeAction) => void;
   cycleSpotMode: () => SpotTimeAction;
+  triggerJump: () => void;
   isPresenting: () => boolean;
   pulseHand: (hand: 'left' | 'right' | 'both', intensity: number, durationMs: number) => void;
   startSession: () => Promise<boolean>;
   endSession: () => Promise<void>;
   update: (elapsed: number, delta: number, ufoPulse: number, scanProximity: number) => void;
   dispose: () => void;
-}
-
-function createAuraMat() {
-  const uniforms = { uTime: { value: 0 }, uThaw: { value: 0 }, uPulse: { value: 0.2 } };
-  const mat = new THREE.ShaderMaterial({
-    uniforms,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    vertexShader: /* glsl */ `
-      varying vec3 vNormal;
-      varying vec3 vViewDir;
-      void main() {
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vNormal = normalize(normalMatrix * normal);
-        vViewDir = normalize(-mv.xyz);
-        gl_Position = projectionMatrix * mv;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uTime;
-      uniform float uThaw;
-      uniform float uPulse;
-      varying vec3 vNormal;
-      varying vec3 vViewDir;
-      void main() {
-        float rim = pow(1.0 - clamp(dot(normalize(vNormal), normalize(vViewDir)), 0.0, 1.0), 2.6);
-        float alpha = rim * (0.2 + uThaw * 0.55 + uPulse * 0.14);
-        gl_FragColor = vec4(0.62, 0.82, 0.94, alpha);
-      }
-    `,
-  });
-  return { mat, uniforms };
-}
-
-function createHandMesh(): THREE.Group {
-  const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: '#1b2026', roughness: 0.38, metalness: 0.82 });
-  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.025, 0.088), mat);
-  palm.position.set(0, -0.005, 0.01);
-  g.add(palm);
-  const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.01, 0.052, 8), mat);
-  tip.rotation.x = Math.PI / 2;
-  tip.position.set(0, 0.002, -0.05);
-  g.add(tip);
-  return g;
 }
 
 export function createXrRig(
@@ -116,6 +83,8 @@ export function createXrRig(
     onBeaconPressed: () => void;
     onThaw: () => void;
     onSpotCast: (mode: SpotTimeAction) => void;
+    onPttStart: () => void;
+    onPttStop: () => void;
     onSessionChange: (presenting: boolean) => void;
     onError: (msg: string) => void;
   },
@@ -135,40 +104,25 @@ export function createXrRig(
   let activeSession: XRSession | null = null;
   let spotMode: SpotTimeAction = 'freeze';
   let snapCooldown = 0;
-  let teleportActive = false;
-  const teleportTarget = new THREE.Vector3();
   let hapticsTimer = 0;
+  let moveSpeed = 0;
+  let verticalVel = 0;
+  let grounded = true;
+  let landingDip = 0;
 
-  // Parabolic teleport arc indicator
-  const arcPts = 20;
-  const arcGeo = new THREE.BufferGeometry();
-  arcGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(arcPts * 3), 3));
-  const teleportArc = new THREE.Line(
-    arcGeo,
-    new THREE.LineBasicMaterial({ color: '#9fc8e3', transparent: true, opacity: 0.72 }),
-  );
-  teleportArc.visible = false;
-  teleportArc.frustumCulled = false;
+  const triggerJump = () => {
+    if (grounded) {
+      verticalVel = 5.4;
+      grounded = false;
+      pulseHand('both', 0.25, 35);
+    }
+  };
 
-  const teleportRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.24, 0.34, 24).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: '#b4dcf2', transparent: true, opacity: 0.78 }),
-  );
-  teleportRing.visible = false;
-
-  const worldVisualGroup = new THREE.Group();
-  worldVisualGroup.add(teleportArc, teleportRing);
+  const defaultFingers = (): FingerInputs => ({ trigger: 0, grip: 0, thumb: 0 });
 
   const rigs: HandRig[] = [0, 1].map((index) => {
     const controller = renderer.xr.getController(index);
     const grip = renderer.xr.getControllerGrip(index);
-    grip.add(createHandMesh());
-
-    const aura = createAuraMat();
-    const auraMesh = new THREE.Mesh(new THREE.SphereGeometry(0.14, 18, 14), aura.mat);
-    auraMesh.position.set(0, 0, -0.02);
-    auraMesh.visible = false;
-    grip.add(auraMesh);
 
     const lineGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, 0, 0),
@@ -176,7 +130,7 @@ export function createXrRig(
     ]);
     const rayLine = new THREE.Line(
       lineGeo,
-      new THREE.LineBasicMaterial({ color: '#9dc4de', transparent: true, opacity: 0.44 }),
+      new THREE.LineBasicMaterial({ color: '#9dc4de', transparent: true, opacity: 0.42 }),
     );
     rayLine.visible = false;
     controller.add(rayLine);
@@ -190,19 +144,18 @@ export function createXrRig(
       controller,
       grip,
       rayLine,
-      auraUniforms: aura.uniforms,
-      auraMesh,
       worldPos: new THREE.Vector3(),
+      worldQuat: new THREE.Quaternion(),
+      fingers: defaultFingers(),
       inputSource: null,
       grabbedProp: null,
       grabbedCloth: false,
       grabOffsetLocal: new THREE.Vector3(),
       grabQuatOffset: new THREE.Quaternion(),
       samples: [],
-      prevAX: false,
-      prevBY: false,
+      prevBtn4: false,
+      prevBtn5: false,
       prevThumbClick: false,
-      prevTriggerDown: false,
       prevHoloPoke: false,
       prevWristToggle: false,
       prevWristRewind: false,
@@ -255,14 +208,11 @@ export function createXrRig(
     const tryGrab = () => {
       if (rig.grabbedProp || rig.grabbedCloth) return;
       rig.grip.getWorldPosition(tempVec);
-
-      // Try grabbing Verlet cloth first if close
       if (cloth.tryGrabNode(tempVec, `vr_${index}`, 0.42)) {
         rig.grabbedCloth = true;
-        pulseRig(rig, 0.32, 35);
+        pulseRig(rig, 0.3, 35);
         return;
       }
-
       const cfg = DIFFICULTIES[physics.getDifficulty()];
       let candidate = physics.findNearestProp(tempVec, cfg.grabAssistRadius);
       if (!candidate) {
@@ -275,7 +225,6 @@ export function createXrRig(
         }
       }
       if (!candidate) return;
-
       rig.grabbedProp = candidate;
       rig.samples.length = 0;
       const invQ = rig.grip.getWorldQuaternion(tempQuat).clone().invert();
@@ -304,7 +253,6 @@ export function createXrRig(
     controller.addEventListener('squeezestart', tryGrab);
     controller.addEventListener('squeezeend', tryRelease);
     controller.addEventListener('selectstart', () => {
-      // If holding a gadget (flashlight/extinguisher/flare), Trigger activates it!
       if (rig.grabbedProp) {
         if (rig.grabbedProp.kind === 'flashlight' || rig.grabbedProp.kind === 'flare') {
           physics.togglePropGadget(rig.grabbedProp);
@@ -343,9 +291,7 @@ export function createXrRig(
   function pulseHand(hand: 'left' | 'right' | 'both', intensity: number, durationMs: number) {
     for (const r of rigs) {
       if (!r.inputSource) continue;
-      if (hand === 'both' || r.handedness === hand || r.handedness === 'none') {
-        pulseRig(r, intensity, durationMs);
-      }
+      if (hand === 'both' || r.handedness === hand || r.handedness === 'none') pulseRig(r, intensity, durationMs);
     }
   }
 
@@ -368,13 +314,48 @@ export function createXrRig(
     return spotMode;
   };
 
-  const update = (elapsed: number, delta: number, ufoPulse: number, scanProximity: number) => {
-    const presenting = renderer.xr.isPresenting;
-    if (worldVisualGroup.parent !== playerRig.parent && playerRig.parent) {
-      playerRig.parent.add(worldVisualGroup);
+  const castSpotRayFrom = (rig: HandRig) => {
+    tempMat.identity().extractRotation(rig.controller.matrixWorld);
+    raycaster.ray.origin.setFromMatrixPosition(rig.controller.matrixWorld);
+    raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMat);
+    const hits = raycaster.intersectObjects(physics.hitMeshes, false);
+    if (hits.length > 0) {
+      const p = physics.getPropByMesh(hits[0].object);
+      if (p) {
+        physics.applySpotTime(p, spotMode);
+        callbacks.onSpotCast(spotMode);
+        pulseRig(rig, 0.55, 65);
+        return;
+      }
     }
+    cycleSpotMode();
+    pulseRig(rig, 0.25, 30);
+  };
 
-    if (snapCooldown > 0) snapCooldown -= delta;
+  const update = (elapsed: number, delta: number, ufoPulse: number, scanProximity: number) => {
+    const dt = Math.min(delta, 0.05);
+    const presenting = renderer.xr.isPresenting;
+    if (snapCooldown > 0) snapCooldown -= dt;
+    moveSpeed = 0;
+
+    // Gravity & Jump physics (player can ALWAYS walk and jump even when world time is frozen!)
+    const floorY = env.sampleGroundHeight(playerRig.position.x, playerRig.position.z);
+    if (!grounded || playerRig.position.y > floorY + 0.01) {
+      verticalVel -= 13.5 * dt;
+      playerRig.position.y += verticalVel * dt;
+      if (playerRig.position.y <= floorY) {
+        playerRig.position.y = floorY;
+        if (verticalVel < -2.2) {
+          landingDip = -0.09;
+          pulseHand('both', 0.28, 45);
+        }
+        verticalVel = 0;
+        grounded = true;
+      }
+    } else {
+      playerRig.position.y = floorY;
+    }
+    landingDip = THREE.MathUtils.lerp(landingDip, 0, 0.2);
 
     let hoveredHolo: HoloAction | null = null;
 
@@ -382,42 +363,33 @@ export function createXrRig(
       const rig = rigs[i];
       if (!presenting || !rig.inputSource) {
         handPosCache[i].set(0, -100, 0);
-        rig.auraMesh.visible = false;
         continue;
       }
 
-      rig.auraMesh.visible = true;
       rig.grip.getWorldPosition(rig.worldPos);
+      rig.grip.getWorldQuaternion(rig.worldQuat);
       handPosCache[i].copy(rig.worldPos);
 
       rig.samples.push({ pos: rig.worldPos.clone(), time: elapsed });
       while (rig.samples.length > 0 && elapsed - rig.samples[0].time > 0.16) rig.samples.shift();
 
-      if (rig.grabbedCloth) {
-        cloth.moveGrabbed(`vr_${indexOfHand(rig)}`, rig.worldPos);
-      }
+      if (rig.grabbedCloth) cloth.moveGrabbed(`vr_${rig.index}`, rig.worldPos);
 
       const gp = rig.inputSource.gamepad as unknown as GamepadWithHaptics | undefined;
       const triggerVal = gp?.buttons?.[0]?.value ?? 0;
+      const gripVal = gp?.buttons?.[1]?.value ?? 0;
+      const thumbTouch = (gp?.buttons?.[3]?.touched || gp?.buttons?.[4]?.touched || gp?.buttons?.[5]?.touched) ? 1 : 0;
+      rig.fingers = { trigger: triggerVal, grip: gripVal, thumb: thumbTouch };
 
       if (rig.grabbedProp) {
-        rig.grip.getWorldQuaternion(tempQuat);
-        const tPos = rig.grabOffsetLocal.clone().applyQuaternion(tempQuat).add(rig.worldPos);
-        const tQuat = tempQuat.clone().multiply(rig.grabQuatOffset);
+        const tPos = rig.grabOffsetLocal.clone().applyQuaternion(rig.worldQuat).add(rig.worldPos);
+        const tQuat = rig.worldQuat.clone().multiply(rig.grabQuatOffset);
         physics.moveGrabbedProp(rig.grabbedProp, tPos, tQuat);
 
-        // Soft-body squeezing proportional to Trigger pull!
-        if (
-          rig.grabbedProp.kind === 'gel_ball' ||
-          rig.grabbedProp.kind === 'foam_block' ||
-          rig.grabbedProp.kind === 'crush_can'
-        ) {
+        if (rig.grabbedProp.kind === 'gel_ball' || rig.grabbedProp.kind === 'foam_block' || rig.grabbedProp.kind === 'crush_can') {
           physics.setPropSqueeze(rig.grabbedProp, triggerVal);
-          if (triggerVal > 0.15) {
-            pulseRig(rig, triggerVal * 0.35, 30);
-          }
+          if (triggerVal > 0.15) pulseRig(rig, triggerVal * 0.35, 30);
         }
-        // Continuous extinguisher jet spray while trigger pulled!
         if (rig.grabbedProp.kind === 'extinguisher' && triggerVal > 0.35) {
           physics.setPropGadgetActive(rig.grabbedProp, true);
           pulseRig(rig, 0.45, 40);
@@ -425,105 +397,63 @@ export function createXrRig(
       }
 
       if (gp?.buttons) {
-        const ax = Boolean(gp.buttons[4]?.pressed);
-        const by = Boolean(gp.buttons[5]?.pressed);
+        const btn4 = Boolean(gp.buttons[4]?.pressed); // Left X / Right A
+        const btn5 = Boolean(gp.buttons[5]?.pressed); // Left Y / Right B
         const thumbClick = Boolean(gp.buttons[3]?.pressed);
 
-        if (ax && !rig.prevAX) {
-          physics.toggleRunPause();
-          watch.pressFeedback('toggle');
-          pulseRig(rig, 0.55, 55);
-        }
-        if (by && !rig.prevBY) {
-          physics.startRewind();
-          watch.pressFeedback('rewind');
-          pulseRig(rig, 0.6, 80);
-        }
-        // Thumbstick click casts the SPOT TIME RAY on aimed object!
-        if (thumbClick && !rig.prevThumbClick) {
-          tempMat.identity().extractRotation(rig.controller.matrixWorld);
-          raycaster.ray.origin.setFromMatrixPosition(rig.controller.matrixWorld);
-          raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMat);
-          const hits = raycaster.intersectObjects(physics.hitMeshes, false);
-          if (hits.length > 0) {
-            const p = physics.getPropByMesh(hits[0].object);
-            if (p) {
-              physics.applySpotTime(p, spotMode);
-              callbacks.onSpotCast(spotMode);
-              pulseRig(rig, 0.5, 60);
+        // CONFLICT-FREE QUEST 3 BUTTONS:
+        // Left X -> Pause/Resume Time | Left Y -> Rewind | Left Stick Click -> Push-to-Talk Mic
+        // Right A -> JUMP | Right B -> Chrono Spot-Ray / Cycle
+        if (rig.handedness === 'left') {
+          if (btn4 && !rig.prevBtn4) {
+            physics.toggleRunPause();
+            watch.pressFeedback('toggle');
+            pulseRig(rig, 0.55, 55);
+          }
+          if (btn5 && !rig.prevBtn5) {
+            physics.startRewind();
+            watch.pressFeedback('rewind');
+            pulseRig(rig, 0.6, 80);
+          }
+          if (thumbClick && !rig.prevThumbClick) callbacks.onPttStart();
+          if (!thumbClick && rig.prevThumbClick) callbacks.onPttStop();
+
+          if (gp.axes.length >= 4) {
+            const mx = gp.axes[2] ?? 0;
+            const mz = gp.axes[3] ?? 0;
+            const mag = Math.hypot(mx, mz);
+            if (mag > 0.15) {
+              camera.getWorldDirection(forward);
+              forward.y = 0;
+              forward.normalize();
+              right.crossVectors(forward, THREE.Object3D.DEFAULT_UP).normalize();
+              const speed = 3.0;
+              moveSpeed = mag * speed;
+              const dx = (right.x * mx - forward.x * mz) * speed * dt;
+              const dz = (right.z * mx - forward.z * mz) * speed * dt;
+              const nx = playerRig.position.x + dx;
+              const nz = playerRig.position.z + dz;
+              if (!env.isPositionBlocked(nx, playerRig.position.z, 0.34)) playerRig.position.x = nx;
+              if (!env.isPositionBlocked(playerRig.position.x, nz, 0.34)) playerRig.position.z = nz;
             }
-          } else {
-            cycleSpotMode();
-            pulseRig(rig, 0.25, 30);
+          }
+        } else {
+          // Right hand (A = Jump, B = Chrono-ray, Stick = Snap Turn)
+          if (btn4 && !rig.prevBtn4) triggerJump();
+          if (btn5 && !rig.prevBtn5) castSpotRayFrom(rig);
+
+          if (gp.axes.length >= 4) {
+            const tx = gp.axes[2] ?? 0;
+            if (Math.abs(tx) > 0.65 && snapCooldown <= 0) {
+              playerRig.rotation.y += tx > 0 ? -Math.PI / 6 : Math.PI / 6;
+              snapCooldown = 0.28;
+            }
           }
         }
-        rig.prevAX = ax;
-        rig.prevBY = by;
+
+        rig.prevBtn4 = btn4;
+        rig.prevBtn5 = btn5;
         rig.prevThumbClick = thumbClick;
-        rig.prevTriggerDown = triggerVal > 0.5;
-
-        // Locomotion on Left Thumbstick (smooth walk w/ collisions & stairs!)
-        if (rig.handedness === 'left' && gp.axes.length >= 4) {
-          const mx = gp.axes[2] ?? 0;
-          const mz = gp.axes[3] ?? 0;
-          if (Math.hypot(mx, mz) > 0.16) {
-            camera.getWorldDirection(forward);
-            forward.y = 0;
-            forward.normalize();
-            right.crossVectors(forward, THREE.Object3D.DEFAULT_UP).normalize();
-            const speed = 2.8;
-            const dx = (right.x * mx - forward.x * mz) * speed * delta;
-            const dz = (right.z * mx - forward.z * mz) * speed * delta;
-            const nx = playerRig.position.x + dx;
-            const nz = playerRig.position.z + dz;
-            if (!env.isPositionBlocked(nx, playerRig.position.z, 0.34)) playerRig.position.x = nx;
-            if (!env.isPositionBlocked(playerRig.position.x, nz, 0.34)) playerRig.position.z = nz;
-            playerRig.position.y = env.sampleGroundHeight(playerRig.position.x, playerRig.position.z);
-          }
-        }
-
-        // Right Thumbstick: snap-turn (horizontal) + optional arc teleport (push forward!)
-        if (rig.handedness === 'right' && gp.axes.length >= 4) {
-          const tx = gp.axes[2] ?? 0;
-          const ty = gp.axes[3] ?? 0;
-          if (Math.abs(tx) > 0.65 && snapCooldown <= 0) {
-            playerRig.rotation.y += tx > 0 ? -Math.PI / 6 : Math.PI / 6;
-            snapCooldown = 0.28;
-          }
-
-          if (ty < -0.68) {
-            teleportActive = true;
-            rig.controller.getWorldPosition(tempVec);
-            tempMat.identity().extractRotation(rig.controller.matrixWorld);
-            const dir = new THREE.Vector3(0, 0, -1).applyMatrix4(tempMat).normalize();
-            const attr = teleportArc.geometry.getAttribute('position') as THREE.BufferAttribute;
-            const pCur = tempVec.clone();
-            const vCur = dir.multiplyScalar(7.5);
-            let landed = false;
-            for (let k = 0; k < arcPts; k++) {
-              attr.setXYZ(k, pCur.x, pCur.y, pCur.z);
-              const fy = env.sampleGroundHeight(pCur.x, pCur.z);
-              if (!landed && pCur.y <= fy + 0.05 && !env.isPositionBlocked(pCur.x, pCur.z, 0.35)) {
-                teleportTarget.set(pCur.x, fy, pCur.z);
-                landed = true;
-              }
-              vCur.y -= 9.81 * 0.09;
-              pCur.addScaledVector(vCur, 0.09);
-            }
-            attr.needsUpdate = true;
-            teleportArc.visible = true;
-            teleportRing.visible = landed;
-            if (landed) teleportRing.position.set(teleportTarget.x, teleportTarget.y + 0.04, teleportTarget.z);
-          } else if (teleportActive) {
-            teleportActive = false;
-            teleportArc.visible = false;
-            if (teleportRing.visible) {
-              playerRig.position.copy(teleportTarget);
-              pulseRig(rig, 0.3, 30);
-            }
-            teleportRing.visible = false;
-          }
-        }
       }
 
       // Hover holo panel laser
@@ -557,7 +487,6 @@ export function createXrRig(
       }
     }
 
-    // Physical wristwatch poke buttons
     if (presenting) {
       const other = rigs.find((r) => r.inputSource && r.handedness === 'right') ?? rigs[1];
       if (other.inputSource) {
@@ -577,32 +506,24 @@ export function createXrRig(
         other.prevWristRewind = hitR;
       }
 
-      // Strong haptic vibration tied to UFO hum + searchlight scan proximity!
-      hapticsTimer += delta;
+      hapticsTimer += dt;
       if (hapticsTimer >= 0.12) {
         hapticsTimer = 0;
-        const intensity = Math.min(0.85, ufoPulse * 0.24 + scanProximity * 0.55);
+        const intensity = Math.min(0.85, ufoPulse * 0.24 + scanProximity * 0.58);
         if (intensity > 0.14) pulseHand('both', intensity, 100);
       }
     }
 
-    const peaks = physics.updateHandProximity(handPosCache, (_p, idx) => {
+    physics.updateHandProximity(handPosCache, (_p, idx) => {
       const r = rigs[idx];
       if (r) pulseRig(r, 0.28, 30);
       callbacks.onThaw();
     });
-    for (let i = 0; i < rigs.length; i++) {
-      rigs[i].auraUniforms.uTime.value = elapsed;
-      rigs[i].auraUniforms.uThaw.value = peaks[i] ?? 0;
-      rigs[i].auraUniforms.uPulse.value = ufoPulse;
-    }
-
     holoPanel.setHoveredAction(hoveredHolo);
   };
 
-  function indexOfHand(rig: HandRig): number {
-    return rig.index;
-  }
+  const leftRig = () => rigs.find((r) => r.handedness === 'left') ?? rigs[0];
+  const rightRig = () => rigs.find((r) => r.handedness === 'right') ?? rigs[1];
 
   return {
     playerRig,
@@ -611,22 +532,43 @@ export function createXrRig(
       camera.getWorldPosition(wp);
       return wp;
     },
+    getLookDirection: () => {
+      const d = new THREE.Vector3();
+      camera.getWorldDirection(d);
+      return d;
+    },
+    getHandTransforms: () => {
+      const l = leftRig();
+      const r = rightRig();
+      return {
+        leftPos: l.inputSource ? l.worldPos : null,
+        leftQuat: l.inputSource ? l.worldQuat : null,
+        rightPos: r.inputSource ? r.worldPos : null,
+        rightQuat: r.inputSource ? r.worldQuat : null,
+        leftFingers: l.fingers,
+        rightFingers: r.fingers,
+        moveSpeed,
+        verticalVel,
+        grounded,
+      };
+    },
     getSpotMode: () => spotMode,
     setSpotMode: (m) => {
       spotMode = m;
     },
     cycleSpotMode,
+    triggerJump,
     isPresenting: () => renderer.xr.isPresenting,
     pulseHand,
     startSession: async () => {
       if (!navigator.xr) {
-        callbacks.onError('WebXR недоступен — используй экранный/мобильный режим.');
+        callbacks.onError('WebXR недоступний — використовуй режим на екрані або смартфоні.');
         return false;
       }
       try {
         const ok = await navigator.xr.isSessionSupported('immersive-vr');
         if (!ok) {
-          callbacks.onError('Гарнитура VR не найдена — запущен режим просмотра на экране.');
+          callbacks.onError('VR-гарнітуру не знайдено — запущено перегляд на екрані.');
           return false;
         }
         const session = await navigator.xr.requestSession('immersive-vr', {
@@ -641,7 +583,7 @@ export function createXrRig(
         callbacks.onSessionChange(true);
         return true;
       } catch (e) {
-        callbacks.onError(`Ошибка VR: ${e instanceof Error ? e.message : String(e)}`);
+        callbacks.onError(`Помилка VR: ${e instanceof Error ? e.message : String(e)}`);
         return false;
       }
     },
@@ -651,8 +593,6 @@ export function createXrRig(
     update,
     dispose: () => {
       void activeSession?.end();
-      arcGeo.dispose();
-      teleportRing.geometry.dispose();
     },
   };
 }
