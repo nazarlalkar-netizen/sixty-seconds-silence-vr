@@ -39,11 +39,11 @@ export function createRealisticUfo(textures: ProceduralTextures): UfoHandle {
     normalMap: textures.ufoMetal.normalMap,
     normalScale: new THREE.Vector2(0.35, 0.35),
     roughnessMap: textures.ufoMetal.roughnessMap,
-    color: '#252b34',
-    roughness: 0.24,
-    metalness: 0.96,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.14,
+    color: '#343c48',
+    roughness: 0.32,
+    metalness: 0.86,
+    clearcoat: 0.78,
+    clearcoatRoughness: 0.16,
   });
 
   // Sculpted seamless lathe silhouette (modern UAP / monolithic saucer profile)

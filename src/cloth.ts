@@ -39,6 +39,7 @@ export interface ClothSystemHandle {
     ufoGust: number,
     chronoDomes: ChronoDomeState[],
     sampleFloorY: (x: number, z: number) => number,
+    ufoBeam?: { active: boolean; x: number; z: number; radius: number },
   ) => void;
   dispose: () => void;
 }
@@ -229,6 +230,7 @@ export function createClothSystem(textures: ProceduralTextures): ClothSystemHand
     ufoGust: number,
     chronoDomes: ChronoDomeState[],
     sampleFloorY: (x: number, z: number) => number,
+    ufoBeam?: { active: boolean; x: number; z: number; radius: number },
   ) => {
     const clampedDt = Math.min(delta, 0.032);
 
@@ -254,9 +256,17 @@ export function createClothSystem(textures: ProceduralTextures): ClothSystemHand
           n.py = n.y;
           n.pz = n.z;
 
+          let gravY = -9.81 * (c.id === 'antenna_flag' ? 0.35 : 1.0);
+          if (ufoBeam?.active) {
+            const distSq = (n.x - ufoBeam.x) ** 2 + (n.z - ufoBeam.z) ** 2;
+            if (distSq < ufoBeam.radius * ufoBeam.radius) {
+              gravY = 3.2 + Math.sin(elapsed * 4.5 + i) * 1.4;
+            }
+          }
+
           const flutter = Math.sin(elapsed * 6.5 + i * 0.7) * (0.8 + ufoGust * 3.0);
           n.x += vx + (wx + flutter * 0.4) * dt2;
-          n.y += vy + (-9.81 * (c.id === 'antenna_flag' ? 0.35 : 1.0)) * dt2;
+          n.y += vy + gravY * dt2;
           n.z += vz + (wz + flutter) * dt2;
         }
 
@@ -277,10 +287,13 @@ export function createClothSystem(textures: ProceduralTextures): ClothSystemHand
             }
           }
 
-          // Floor collision clamp
+          // Floor & crate collision clamp
           for (let i = 0; i < c.nodes.length; i++) {
             const n = c.nodes[i];
-            const floorY = sampleFloorY(n.x, n.z) + 0.025;
+            let floorY = sampleFloorY(n.x, n.z) + 0.025;
+            if (n.x >= -3.72 && n.x <= -2.88 && n.z >= -0.92 && n.z <= -0.08 && n.y < 1.1) {
+              floorY = Math.max(floorY, 0.79);
+            }
             if (n.y < floorY) {
               n.y = floorY;
             }

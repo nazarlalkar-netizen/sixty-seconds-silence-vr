@@ -1,143 +1,143 @@
 {
   "zhenya": {
     "greet": {
-      "url": "/audio/voice/zhenya/greet.mp3",
+      "url": "./audio/voice/zhenya/greet.mp3",
       "text": "Привіт! Я тут, поруч. Щось мені геть не подобається це небо… ти теж відчуваєш, як усе затихло?"
     },
     "ufo_appear": {
-      "url": "/audio/voice/zhenya/ufo_appear.mp3",
+      "url": "./audio/voice/zhenya/ufo_appear.mp3",
       "text": "Ого… дивись угору! Це точно не дрон і не гелікоптер. Тримайся ближче до мене!"
     },
     "ufo_scan": {
-      "url": "/audio/voice/zhenya/ufo_scan.mp3",
+      "url": "./audio/voice/zhenya/ufo_scan.mp3",
       "text": "Промінь іде сюди! Гайда в будку, швидше, поки воно нас не зачепило!"
     },
     "hide": {
-      "url": "/audio/voice/zhenya/hide.mp3",
+      "url": "./audio/voice/zhenya/hide.mp3",
       "text": "Фух… хоч дах над головою. Вікторе, стули пельку, краще допоможи з дверима!"
     },
     "freeze_laugh": {
-      "url": "/audio/voice/zhenya/freeze_laugh.mp3",
+      "url": "./audio/voice/zhenya/freeze_laugh.mp3",
       "text": "Ха-ха! Ти серйозно щойно зупинив сам дощ? Оце фокуси… тільки дивись, не заморозь мене назавжди!"
     },
     "rewind_wow": {
-      "url": "/audio/voice/zhenya/rewind_wow.mp3",
+      "url": "./audio/voice/zhenya/rewind_wow.mp3",
       "text": "Ого! Пляшка сама зібралась назад… у мене аж голова пішла обертом!"
     },
     "dodge": {
-      "url": "/audio/voice/zhenya/dodge.mp3",
+      "url": "./audio/voice/zhenya/dodge.mp3",
       "text": "Ей, обережно! Ти ледь мені в лоб не заїхав! Кидай туди, на прибульців!"
     },
     "water_splash": {
-      "url": "/audio/voice/zhenya/water_splash.mp3",
+      "url": "./audio/voice/zhenya/water_splash.mp3",
       "text": "Ай! Холодна! Ти серйозно вирішив мене тут ще й полити, коли над головою НЛО?!"
     },
     "glass_break": {
-      "url": "/audio/voice/zhenya/glass_break.mp3",
+      "url": "./audio/voice/zhenya/glass_break.mp3",
       "text": "Ой, дзенькнуло! Сподіваюся, це не єдиний цілий прилад тут."
     },
     "flare": {
-      "url": "/audio/voice/zhenya/flare.mp3",
+      "url": "./audio/voice/zhenya/flare.mp3",
       "text": "О, червона шашка — супер! Дивись, вони реально повернулись на світло!"
     },
     "argue_viktor": {
-      "url": "/audio/voice/zhenya/argue_viktor.mp3",
+      "url": "./audio/voice/zhenya/argue_viktor.mp3",
       "text": "Вікторе, кому зараз потрібна твоя апаратура? Якщо нас припече променем, чеків ніхто не виставить!"
     },
     "agree_help": {
-      "url": "/audio/voice/zhenya/agree_help.mp3",
+      "url": "./audio/voice/zhenya/agree_help.mp3",
       "text": "Звісно, я з тобою. Скажи що принести або куди йти — я вже на місці!"
     }
   },
   "viktor": {
     "greet": {
-      "url": "/audio/voice/viktor/greet.mp3",
+      "url": "./audio/voice/viktor/greet.mp3",
       "text": "Слухай мене уважно. Це обладнання коштує більше, ніж уся ця будівля. Без самодіяльності."
     },
     "ufo_appear": {
-      "url": "/audio/voice/viktor/ufo_appear.mp3",
+      "url": "./audio/voice/viktor/ufo_appear.mp3",
       "text": "Стоп… зафіксуйте азимут! Чорт забирай, воно гасить частоти прямо над нашими датчиками!"
     },
     "ufo_scan": {
-      "url": "/audio/voice/viktor/ufo_scan.mp3",
+      "url": "./audio/voice/viktor/ufo_scan.mp3",
       "text": "Не рухатись! Заберіть апаратуру в будку, якщо той промінь спалить ретранслятор — ми влипли!"
     },
     "hide": {
-      "url": "/audio/voice/viktor/hide.mp3",
+      "url": "./audio/voice/viktor/hide.mp3",
       "text": "Тримайтесь у будці. І щоб ніхто не чіпав мій монітор!"
     },
     "equipment": {
-      "url": "/audio/voice/viktor/equipment.mp3",
+      "url": "./audio/voice/viktor/equipment.mp3",
       "text": "Обережно з моїм обладнанням! Хто заплатить, якщо розіб'єш батарею чи ліхтар?"
     },
     "refuse": {
-      "url": "/audio/voice/viktor/refuse.mp3",
+      "url": "./audio/voice/viktor/refuse.mp3",
       "text": "Я тобі не хлопчик на побігеньках! Спочатку поясни, навіщо мені туди йти."
     },
     "argue_player": {
-      "url": "/audio/voice/viktor/argue_player.mp3",
+      "url": "./audio/voice/viktor/argue_player.mp3",
       "text": "Ти знову все перевертаєш догори дриґом! Припини ці ігри з часом, поки дах не провалився!"
     },
     "dodge": {
-      "url": "/audio/voice/viktor/dodge.mp3",
+      "url": "./audio/voice/viktor/dodge.mp3",
       "text": "Ти геть здурів?! Кидай це залізяччя кудись подалі від мене!"
     },
     "water_splash": {
-      "url": "/audio/voice/viktor/water_splash.mp3",
+      "url": "./audio/voice/viktor/water_splash.mp3",
       "text": "Припини! Ти мені всю електроніку заллєш! Зовсім дах поїхав?"
     },
     "glass_break": {
-      "url": "/audio/voice/viktor/glass_break.mp3",
+      "url": "./audio/voice/viktor/glass_break.mp3",
       "text": "Прокляття! Скільки це коштувало?! Навіть не думай робити вигляд, що це випадково!"
     },
     "follow_ok": {
-      "url": "/audio/voice/viktor/follow_ok.mp3",
+      "url": "./audio/voice/viktor/follow_ok.mp3",
       "text": "Гаразд… цього разу піду за тобою. Тільки тому, що нам треба вибратися звідси."
     }
   },
   "yaroslav": {
     "greet": {
-      "url": "/audio/voice/yaroslav/greet.mp3",
+      "url": "./audio/voice/yaroslav/greet.mp3",
       "text": "Йой, хлопці, я тільки заїхав унизу… моя сіра машина з панорамним дахом якраз під цим ліхтарем!"
     },
     "car_worry": {
-      "url": "/audio/voice/yaroslav/car_worry.mp3",
+      "url": "./audio/voice/yaroslav/car_worry.mp3",
       "text": "Боже, тільки б цей промінь не впав на мою машину! Я ж за той панорамний дах ще кредит не закрив!"
     },
     "ufo_appear": {
-      "url": "/audio/voice/yaroslav/ufo_appear.mp3",
+      "url": "./audio/voice/yaroslav/ufo_appear.mp3",
       "text": "Оце так… це воно там зависло прямо над стоянкою? Та ну нафіг!"
     },
     "ufo_scan": {
-      "url": "/audio/voice/yaroslav/ufo_scan.mp3",
+      "url": "./audio/voice/yaroslav/ufo_scan.mp3",
       "text": "Біжимо в будку! Хоча б вікна в машині не полопались, будь ласка!"
     },
     "hide": {
-      "url": "/audio/voice/yaroslav/hide.mp3",
+      "url": "./audio/voice/yaroslav/hide.mp3",
       "text": "Тихо… здається, тут сухіше. Женю, бачиш що там на мостику?"
     },
     "flashlight": {
-      "url": "/audio/voice/yaroslav/flashlight.mp3",
+      "url": "./audio/voice/yaroslav/flashlight.mp3",
       "text": "Дайте мені ліхтарик — я хоч підсвічу, що там коїться біля перил!"
     },
     "bring_item": {
-      "url": "/audio/voice/yaroslav/bring_item.mp3",
+      "url": "./audio/voice/yaroslav/bring_item.mp3",
       "text": "Зараз підхоплю й принесу! Добре, що хоч щось тут тримається купи."
     },
     "dodge": {
-      "url": "/audio/voice/yaroslav/dodge.mp3",
+      "url": "./audio/voice/yaroslav/dodge.mp3",
       "text": "Ой, мало не прилетіло! Ти хоч попереджаєш, куди кидаєш!"
     },
     "water_splash": {
-      "url": "/audio/voice/yaroslav/water_splash.mp3",
+      "url": "./audio/voice/yaroslav/water_splash.mp3",
       "text": "Та я й так увесь мокрий від цього ливня! Дякую, освіжив!"
     },
     "glass_break": {
-      "url": "/audio/voice/yaroslav/glass_break.mp3",
+      "url": "./audio/voice/yaroslav/glass_break.mp3",
       "text": "Ого, розлетілось! Звук такий, ніби мені скло в авто розбили — аж серце йокнуло!"
     },
     "scout": {
-      "url": "/audio/voice/yaroslav/scout.mp3",
+      "url": "./audio/voice/yaroslav/scout.mp3",
       "text": "Гаразд, гляну, що там на переході… тільки прикривай мене, добре?"
     }
   }

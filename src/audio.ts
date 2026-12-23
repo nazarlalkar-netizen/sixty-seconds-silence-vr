@@ -332,6 +332,42 @@ export class SilenceAudioEngine {
     this.playSweep(680, 95, 0.75);
   }
 
+  public playThunder(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(195, now);
+    filt.frequency.exponentialRampToValueAtTime(52, now + 2.4);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.42, now + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 2.8);
+    src.connect(filt);
+    filt.connect(g);
+    g.connect(this.masterGain);
+    src.start(now, Math.random() * 0.2, 2.0);
+  }
+
+  public playSparkCrackle(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'highpass';
+    f.frequency.value = 3200;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.09, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.masterGain);
+    src.start(now, Math.random() * 0.3, 0.09);
+  }
+
   public playUiClick(accent = false): void {
     this.playSweep(accent ? 760 : 540, accent ? 1120 : 380, 0.07);
   }

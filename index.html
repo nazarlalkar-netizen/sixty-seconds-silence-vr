@@ -7,7 +7,7 @@
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no"
     />
     <meta name="theme-color" content="#080b10" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta
       name="description"
       content="WebXR-гра для Meta Quest 3 «60 секунд тишини»: українська озвучка, живі 3D-персонажі Женя, Віктор і Ярослав, AI-діалоги, реалістичне НЛО, повне тіло гравця та фізика часу."
@@ -90,6 +90,9 @@
     <!-- Bottom HUD + AI Voice/Text Chat -->
     <footer id="bottom-hud" class="hud-layer" hidden>
       <form id="chat-form" class="chat-bar" aria-label="Спілкування з персонажами">
+        <button id="vad-btn" type="button" class="hud-btn hud-btn-vad" aria-pressed="false" aria-label="Увімкнути або вимкнути авто-слухання мікрофона">
+          АВТО-МІК
+        </button>
         <button id="mic-btn" type="button" class="hud-btn hud-btn-mic" aria-pressed="false" aria-label="Утримувати для голосового повідомлення">
           МІКР.
         </button>

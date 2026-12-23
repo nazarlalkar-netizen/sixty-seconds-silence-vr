@@ -8,8 +8,9 @@ interface VoiceEntry {
   url: string;
   text: string;
 }
-
 type VoiceManifest = Record<CharacterId, Record<string, VoiceEntry>>;
+
+export type NpcStatusTag = 'none' | 'listening' | 'thinking' | 'speaking';
 
 interface CharacterBones {
   hips: THREE.Bone | null;
@@ -18,8 +19,6 @@ interface CharacterBones {
   spine2: THREE.Bone | null;
   neck: THREE.Bone | null;
   head: THREE.Bone | null;
-  leftEye: THREE.Bone | null;
-  rightEye: THREE.Bone | null;
   leftArm: THREE.Bone | null;
   leftForeArm: THREE.Bone | null;
   leftHand: THREE.Bone | null;
@@ -43,21 +42,23 @@ interface CharacterActor {
   displayName: string;
   heightMeters: number;
   root: THREE.Group;
-  modelRoot: THREE.Group | null;
   bones: CharacterBones;
   restQuats: Map<THREE.Bone, THREE.Quaternion>;
   morphs: MorphBinding[];
-  faceLight: THREE.PointLight;
   audio: THREE.PositionalAudio;
   analyser: AnalyserNode;
   analyserData: Uint8Array<ArrayBuffer>;
   speakingClipEnd: number;
+  statusSprite: THREE.Sprite;
+  statusCanvas: HTMLCanvasElement;
+  statusTex: THREE.CanvasTexture;
+  statusTag: NpcStatusTag;
   position: THREE.Vector3;
-  homePos: THREE.Vector3;
   targetPos: THREE.Vector3;
+  wanderTimer: number;
+  idlePoseVariant: number;
   emotion: NpcEmotion;
   action: NpcAction;
-  actionTimer: number;
   walkPhase: number;
   breathPhase: number;
   blinkTimer: number;
@@ -72,6 +73,7 @@ export interface CharactersSystemHandle {
   group: THREE.Group;
   isLoaded: () => boolean;
   getNearestOrGazed: (playerPos: THREE.Vector3, lookDir: THREE.Vector3) => CharacterId;
+  setStatusTag: (id: CharacterId, tag: NpcStatusTag) => void;
   speakClip: (id: CharacterId, clipId: string, overrideText?: string, emotion?: NpcEmotion) => void;
   speakAudioBase64: (id: CharacterId, base64: string, text: string, emotion?: NpcEmotion) => void;
   commandAction: (id: CharacterId, action: NpcAction, targetObject?: string | null, emotion?: NpcEmotion) => void;
@@ -93,10 +95,52 @@ export interface CharactersSystemHandle {
 }
 
 const CHAR_CONFIG: { id: CharacterId; name: string; height: number; pos: [number, number, number] }[] = [
-  { id: 'zhenya', name: 'Женя', height: 1.67, pos: [-0.82, 0, -0.45] },
-  { id: 'viktor', name: 'Віктор', height: 1.78, pos: [1.95, 0, -0.9] },
-  { id: 'yaroslav', name: 'Ярослав', height: 1.76, pos: [0.45, 0, -4.1] },
+  { id: 'zhenya', name: 'Женя', height: 1.67, pos: [-0.88, 0, -0.55] },
+  { id: 'viktor', name: 'Віктор', height: 1.78, pos: [2.1, 0, -1.05] },
+  { id: 'yaroslav', name: 'Ярослав', height: 1.76, pos: [0.48, 0, -4.2] },
 ];
+
+// Meaningful rooftop inspection waypoints so characters ALWAYS live, patrol, check gear & chat!
+const PATROL_WAYPOINTS: Record<CharacterId, [number, number][]> = {
+  zhenya: [[-0.9, -0.55], [-2.5, -2.5], [1.6, -2.1], [3.6, 3.8], [-1.1, -5.8]],
+  viktor: [[2.1, -1.05], [4.1, -3.5], [5.1, 4.9], [2.4, -5.2], [1.5, -0.4]],
+  yaroslav: [[0.48, -4.2], [-1.1, -6.2], [-4.8, -5.8], [3.5, 3.9], [0.2, -10.5]],
+};
+
+function makeStatusSprite(heightMeters: number) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 384;
+  canvas.height = 76;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.position.set(0, heightMeters + 0.26, 0);
+  sprite.scale.set(1.14, 0.225, 1);
+  sprite.visible = false;
+  return { sprite, canvas, tex };
+}
+
+function redrawStatusSprite(canvas: HTMLCanvasElement, tex: THREE.CanvasTexture, name: string, tag: NpcStatusTag) {
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (tag === 'none') return;
+  const accent = tag === 'listening' ? '#7fd4ff' : tag === 'thinking' ? '#e8a24a' : '#7ae3a8';
+  const label = tag === 'listening' ? 'Слухає...' : tag === 'thinking' ? 'Думає...' : 'Говорить...';
+  ctx.beginPath();
+  ctx.roundRect(10, 10, canvas.width - 20, canvas.height - 20, 18);
+  ctx.fillStyle = 'rgba(8, 12, 18, 0.88)';
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = accent;
+  ctx.stroke();
+  ctx.fillStyle = accent;
+  ctx.font = '700 26px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${name}: ${label}`, canvas.width / 2, canvas.height / 2 + 1);
+  tex.needsUpdate = true;
+}
 
 export function createCharactersSystem(
   audioListener: THREE.AudioListener,
@@ -129,52 +173,52 @@ export function createCharactersSystem(
     root.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
     group.add(root);
 
-    // Subtle soft night rim-fill near character face so ARKit expressions stay readable in rain/dark
-    const faceLight = new THREE.PointLight('#b8cde0', 1.45, 3.6, 2.0);
-    faceLight.position.set(0, cfg.height - 0.1, 0.72);
-    root.add(faceLight);
-
-    // Spatial 3D voice anchored straight to head height!
+    // NO artificial close-up PointLight! Characters honestly receive moonlight, rain reflections, flashlight, flare, lightning & UFO scan beam!
     const audio = new THREE.PositionalAudio(audioListener);
-    audio.setRefDistance(2.2);
-    audio.setMaxDistance(28);
-    audio.setRolloffFactor(1.1);
+    audio.setRefDistance(2.4);
+    audio.setMaxDistance(32);
+    audio.setRolloffFactor(1.0);
     audio.position.set(0, cfg.height - 0.12, 0.08);
     root.add(audio);
 
     const ctx = audioListener.context;
     const analyser = ctx.createAnalyser();
-    analyser.fftSize = 128;
+    analyser.fftSize = 256;
     audio.getOutput().connect(analyser);
+
+    const st = makeStatusSprite(cfg.height);
+    root.add(st.sprite);
 
     return {
       id: cfg.id,
       displayName: cfg.name,
       heightMeters: cfg.height,
       root,
-      modelRoot: null,
       bones: {
         hips: null, spine: null, spine1: null, spine2: null, neck: null, head: null,
-        leftEye: null, rightEye: null, leftArm: null, leftForeArm: null, leftHand: null,
+        leftArm: null, leftForeArm: null, leftHand: null,
         rightArm: null, rightForeArm: null, rightHand: null,
         leftUpLeg: null, leftLeg: null, rightUpLeg: null, rightLeg: null,
       },
       restQuats: new Map(),
       morphs: [],
-      faceLight,
       audio,
       analyser,
       analyserData: new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount)),
       speakingClipEnd: 0,
+      statusSprite: st.sprite,
+      statusCanvas: st.canvas,
+      statusTex: st.tex,
+      statusTag: 'none',
       position: new THREE.Vector3(cfg.pos[0], cfg.pos[1], cfg.pos[2]),
-      homePos: new THREE.Vector3(cfg.pos[0], cfg.pos[1], cfg.pos[2]),
       targetPos: new THREE.Vector3(cfg.pos[0], cfg.pos[1], cfg.pos[2]),
+      wanderTimer: 2.5 + idx * 1.8,
+      idlePoseVariant: idx,
       emotion: 'neutral',
       action: 'idle',
-      actionTimer: 0,
       walkPhase: idx * 2.1,
       breathPhase: idx * 1.7,
-      blinkTimer: 1.8 + idx * 0.9,
+      blinkTimer: 1.5 + idx * 0.9,
       blinkValue: 0,
       heldProp: null,
       pendingPickupKind: null,
@@ -185,40 +229,60 @@ export function createCharactersSystem(
 
   const getActor = (id: CharacterId) => actors.find((a) => a.id === id) ?? actors[0];
 
-  // Load manifest JSON
-  fetch('/audio/voice/manifest.json')
+  const setStatusTag = (id: CharacterId, tag: NpcStatusTag) => {
+    const a = getActor(id);
+    if (a.statusTag === tag) return;
+    a.statusTag = tag;
+    a.statusSprite.visible = tag !== 'none';
+    redrawStatusSprite(a.statusCanvas, a.statusTex, a.displayName, tag);
+  };
+
+  fetch('./audio/voice/manifest.json')
     .then((r) => (r.ok ? r.json() : null))
-    .then((m: VoiceManifest | null) => {
-      manifest = m;
-    })
+    .then((m: VoiceManifest | null) => { manifest = m; })
     .catch(() => undefined);
 
-  // Load all 3 GLB models with exact real-world heights and ARKit morph bindings!
   for (const actor of actors) {
     loader.load(
-      `/models/${actor.id}.glb`,
+      `./models/${actor.id}.glb`,
       (gltf) => {
         const model = gltf.scene;
-        // Measure bounding box to scale precisely to real height and ground feet at y = 0
         const box = new THREE.Box3().setFromObject(model);
         const curH = Math.max(0.1, box.max.y - box.min.y);
-        const scale = actor.heightMeters / curH;
-        model.scale.setScalar(scale);
-
+        model.scale.setScalar(actor.heightMeters / curH);
         const scaledBox = new THREE.Box3().setFromObject(model);
         model.position.y -= scaledBox.min.y;
 
+        // Grounded dark night PBR material tuning: ZERO emissive mannequins!
         model.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
             obj.castShadow = true;
             obj.receiveShadow = true;
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const m of mats) {
+              if (m instanceof THREE.MeshStandardMaterial) {
+                m.emissive.set('#000000');
+                m.emissiveIntensity = 0;
+                m.envMapIntensity = 0.25;
+                if (obj.name.includes('Eyeball')) {
+                  m.roughness = 0.08;
+                  m.metalness = 0.05;
+                } else if (obj.name.includes('Head') || obj.name.includes('Body')) {
+                  m.roughness = 0.56;
+                  m.metalness = 0.02;
+                  m.color.multiplyScalar(0.84);
+                } else if (obj.name.includes('outfit')) {
+                  // Slightly dampen overly bright white tees for realistic wet night lighting!
+                  m.roughness = 0.86;
+                  m.metalness = 0.02;
+                  m.color.multiplyScalar(0.76);
+                }
+                m.needsUpdate = true;
+              }
+            }
           }
           if (obj instanceof THREE.SkinnedMesh && obj.morphTargetDictionary && obj.morphTargetInfluences) {
-            actor.morphs.push({
-              mesh: obj,
-              dict: obj.morphTargetDictionary,
-              influences: obj.morphTargetInfluences,
-            });
+            actor.morphs.push({ mesh: obj, dict: obj.morphTargetDictionary, influences: obj.morphTargetInfluences });
           }
         });
 
@@ -229,8 +293,6 @@ export function createCharactersSystem(
         b.spine2 = findBone(model, 'Spine2');
         b.neck = findBone(model, 'Neck');
         b.head = findBone(model, 'Head');
-        b.leftEye = findBone(model, 'LeftEye');
-        b.rightEye = findBone(model, 'RightEye');
         b.leftArm = findBone(model, 'LeftArm');
         b.leftForeArm = findBone(model, 'LeftForeArm');
         b.leftHand = findBone(model, 'LeftHand');
@@ -242,16 +304,13 @@ export function createCharactersSystem(
         b.rightUpLeg = findBone(model, 'RightUpLeg');
         b.rightLeg = findBone(model, 'RightLeg');
 
-        // Store rest quaternions for additive procedural rotations
         Object.values(b).forEach((bone) => {
           if (bone) actor.restQuats.set(bone, bone.quaternion.clone());
         });
 
-        // Immediately drop arms down naturally from T-pose (even before time starts!)
         actor.root.add(model);
-        actor.modelRoot = model;
         actor.root.updateMatrixWorld(true);
-        const relaxArm = (arm: THREE.Bone | null, targetDirX: number, targetDirY: number, targetDirZ: number) => {
+        const relaxArm = (arm: THREE.Bone | null, tx: number, ty: number, tz: number) => {
           if (!arm || !arm.parent) return;
           const rest = actor.restQuats.get(arm);
           if (!rest) return;
@@ -259,26 +318,23 @@ export function createCharactersSystem(
           arm.parent.getWorldQuaternion(pWorldQ);
           const curWorldQ = pWorldQ.clone().multiply(rest);
           const curDir = new THREE.Vector3(0, 1, 0).applyQuaternion(curWorldQ).normalize();
-          const desDir = new THREE.Vector3(targetDirX, targetDirY, targetDirZ).applyQuaternion(actor.root.quaternion).normalize();
+          const desDir = new THREE.Vector3(tx, ty, tz).applyQuaternion(actor.root.quaternion).normalize();
           const deltaQ = new THREE.Quaternion().setFromUnitVectors(curDir, desDir);
-          const newWorldQ = deltaQ.multiply(curWorldQ);
-          arm.quaternion.copy(pWorldQ.invert().multiply(newWorldQ));
-          // Save relaxed pose as baseline rest quaternion!
+          arm.quaternion.copy(pWorldQ.invert().multiply(deltaQ.multiply(curWorldQ)));
           actor.restQuats.set(arm, arm.quaternion.clone());
         };
-        relaxArm(b.leftArm, 0.16, -0.98, 0.06);
-        relaxArm(b.rightArm, -0.16, -0.98, 0.06);
+        relaxArm(b.leftArm, 0.16, -0.98, 0.08);
+        relaxArm(b.rightArm, -0.16, -0.98, 0.08);
         loadedCount++;
       },
       undefined,
-      (err) => {
-        console.warn(`Failed to load /models/${actor.id}.glb`, err);
-      },
+      (err) => console.warn(`Failed to load ./models/${actor.id}.glb`, err),
     );
   }
 
   const playBuffer = (actor: CharacterActor, buffer: AudioBuffer, text: string, emotion?: NpcEmotion) => {
     if (emotion) actor.emotion = emotion;
+    setStatusTag(actor.id, 'speaking');
     onSubtitle(actor.displayName, text, Math.max(4.5, buffer.duration + 1.2));
     try {
       if (actor.audio.isPlaying) actor.audio.stop();
@@ -286,7 +342,7 @@ export function createCharactersSystem(
       actor.audio.play();
       actor.speakingClipEnd = performance.now() + buffer.duration * 1000;
     } catch {
-      actor.speakingClipEnd = performance.now() + 2500;
+      actor.speakingClipEnd = performance.now() + 2600;
     }
   };
 
@@ -298,13 +354,14 @@ export function createCharactersSystem(
       if (text) onSubtitle(actor.displayName, text, 4.5);
       return;
     }
-    const cached = decodedBuffers.get(entry.url);
+    const normalizedUrl = entry.url.replace(/^\//, './');
+    const cached = decodedBuffers.get(normalizedUrl);
     if (cached) {
       playBuffer(actor, cached, text, emotion);
       return;
     }
-    audioLoader.load(entry.url, (buf) => {
-      decodedBuffers.set(entry.url, buf);
+    audioLoader.load(normalizedUrl, (buf) => {
+      decodedBuffers.set(normalizedUrl, buf);
       playBuffer(actor, buf, text, emotion);
     });
   };
@@ -326,9 +383,9 @@ export function createCharactersSystem(
   const commandAction = (id: CharacterId, action: NpcAction, targetObject?: string | null, emotion?: NpcEmotion) => {
     const a = getActor(id);
     a.action = action;
-    a.actionTimer = 10;
     if (emotion) a.emotion = emotion;
     a.pendingPickupKind = null;
+    a.wanderTimer = 14;
 
     if (action === 'hide_in_booth') {
       a.targetPos.set(id === 'zhenya' ? 4.2 : id === 'viktor' ? 5.2 : 3.6, 0, id === 'viktor' ? 5.4 : 4.1);
@@ -349,7 +406,7 @@ export function createCharactersSystem(
     for (const m of actor.morphs) {
       const idx = m.dict[name];
       if (idx !== undefined) {
-        m.influences[idx] = THREE.MathUtils.lerp(m.influences[idx], value, 0.32);
+        m.influences[idx] = THREE.MathUtils.lerp(m.influences[idx], value, 0.38);
       }
     }
   };
@@ -358,11 +415,30 @@ export function createCharactersSystem(
     if (!bone) return;
     const rest = actor.restQuats.get(bone);
     if (!rest) return;
-    const off = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz));
-    bone.quaternion.copy(rest).multiply(off);
+    bone.quaternion.copy(rest).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)));
   };
 
   const tmpVec = new THREE.Vector3();
+  const tmpParentQ = new THREE.Quaternion();
+  const tmpCurQ = new THREE.Quaternion();
+  const tmpCurDir = new THREE.Vector3();
+  const tmpDesDir = new THREE.Vector3();
+  const tmpDeltaQ = new THREE.Quaternion();
+  const boneUp = new THREE.Vector3(0, 1, 0);
+
+  const aimBoneLocal = (actor: CharacterActor, bone: THREE.Bone | null, dx: number, dy: number, dz: number) => {
+    if (!bone || !bone.parent) return;
+    const rest = actor.restQuats.get(bone);
+    if (!rest) return;
+    bone.parent.updateWorldMatrix(true, false);
+    bone.parent.getWorldQuaternion(tmpParentQ);
+    tmpCurQ.copy(tmpParentQ).multiply(rest);
+    tmpCurDir.copy(boneUp).applyQuaternion(tmpCurQ).normalize();
+    tmpDesDir.set(dx, dy, dz).applyQuaternion(actor.root.quaternion).normalize();
+    tmpDeltaQ.setFromUnitVectors(tmpCurDir, tmpDesDir);
+    bone.quaternion.copy(tmpParentQ.invert().multiply(tmpDeltaQ.multiply(tmpCurQ)));
+    bone.updateMatrixWorld(true);
+  };
 
   const update = (
     elapsed: number,
@@ -374,7 +450,6 @@ export function createCharactersSystem(
   ) => {
     const dt = timeMode === 'frozen' ? 0 : Math.min(delta, 0.05);
 
-    // Autonomous reaction to active UFO scan beam: run into shack!
     if (ufoScanning && timeMode === 'running') {
       for (const a of actors) {
         if (a.action === 'idle' || a.action === 'follow_player') {
@@ -383,14 +458,13 @@ export function createCharactersSystem(
       }
     }
 
-    // Occasional lively Ukrainian banter between characters while idle
     if (timeMode === 'running') {
       banterTimer -= dt;
       if (banterTimer <= 0 && loadedCount >= 3) {
-        banterTimer = 24 + Math.random() * 14;
+        banterTimer = 22 + Math.random() * 14;
         const r = Math.random();
-        if (r < 0.35) speakClip('yaroslav', 'car_worry', undefined, 'scared');
-        else if (r < 0.7) speakClip('zhenya', 'argue_viktor', undefined, 'warm');
+        if (r < 0.34) speakClip('yaroslav', 'car_worry', undefined, 'scared');
+        else if (r < 0.68) speakClip('zhenya', 'argue_viktor', undefined, 'warm');
         else speakClip('viktor', 'equipment', undefined, 'angry');
       }
     }
@@ -399,24 +473,38 @@ export function createCharactersSystem(
       if (a.dodgeCooldown > 0) a.dodgeCooldown -= delta;
       if (a.splashCooldown > 0) a.splashCooldown -= delta;
 
+      // Clear speaking badge once audio completes
+      if (a.statusTag === 'speaking' && !a.audio.isPlaying && performance.now() > a.speakingClipEnd) {
+        setStatusTag(a.id, 'none');
+      }
+
       if (dt > 0) {
-        a.breathPhase += dt * 1.9;
+        a.breathPhase += dt * 2.05;
         a.blinkTimer -= dt;
         if (a.blinkTimer <= 0) {
-          a.blinkTimer = 2.4 + Math.random() * 3.2;
+          a.blinkTimer = 2.1 + Math.random() * 3.0;
           a.blinkValue = 1.0;
         }
-        a.blinkValue = Math.max(0, a.blinkValue - dt * 7.5);
+        a.blinkValue = Math.max(0, a.blinkValue - dt * 7.8);
+
+        // Autonomous life! Characters NEVER stand frozen in idle — they patrol, inspect gear, peek over parapet, visit shack!
+        a.wanderTimer -= dt;
+        if (a.action === 'idle' && a.wanderTimer <= 0 && !a.heldProp) {
+          const pts = PATROL_WAYPOINTS[a.id];
+          const pick = pts[Math.floor(Math.random() * pts.length)];
+          a.targetPos.set(pick[0], 0, pick[1]);
+          a.wanderTimer = 6.5 + Math.random() * 5.5;
+          a.idlePoseVariant = (a.idlePoseVariant + 1) % 3;
+        }
 
         if (a.action === 'follow_player' || a.action === 'come_to_player') {
           a.targetPos.set(playerPos.x + (a.id === 'zhenya' ? -1.1 : a.id === 'viktor' ? 1.3 : 0.4), 0, playerPos.z - 1.3);
         }
 
-        // Physical pickup / bring item logic
         if (a.pendingPickupKind && !a.heldProp) {
           const targetProp =
             physics.props.find((p) => !p.broken && p.kind === a.pendingPickupKind) ??
-            physics.findNearestProp(a.position, 8);
+            physics.findNearestProp(a.position, 9);
           if (targetProp) {
             const distToItem = a.position.distanceTo(targetProp.mesh.position);
             if (distToItem > 0.95) {
@@ -426,7 +514,7 @@ export function createCharactersSystem(
               physics.grabProp(targetProp, `npc_${a.id}`);
               if (targetProp.kind === 'flashlight') physics.setPropGadgetActive(targetProp, true);
               if (a.action === 'throw_item_at_alien') {
-                physics.releaseProp(targetProp, new THREE.Vector3(0, 3.2, -9.5));
+                physics.releaseProp(targetProp, new THREE.Vector3(0, 3.4, -10.5));
                 if (targetProp.kind === 'flare') physics.setPropGadgetActive(targetProp, true);
                 a.heldProp = null;
                 a.pendingPickupKind = null;
@@ -441,25 +529,21 @@ export function createCharactersSystem(
           }
         }
 
-        // Walk smoothly toward targetPos
         const dx = a.targetPos.x - a.position.x;
         const dz = a.targetPos.z - a.position.z;
         const dist = Math.hypot(dx, dz);
         const moving = dist > 0.35 && a.action !== 'cover_head';
         if (moving) {
-          const speed = a.action === 'hide_in_booth' ? 2.4 : 1.45;
+          const speed = a.action === 'hide_in_booth' ? 2.55 : 1.38;
           a.position.x += (dx / dist) * speed * dt;
           a.position.z += (dz / dist) * speed * dt;
-          a.walkPhase += dt * (speed * 4.2);
+          a.walkPhase += dt * (speed * 4.5);
           const targetYaw = Math.atan2(dx, dz);
           a.root.rotation.y = THREE.MathUtils.lerp(a.root.rotation.y, targetYaw, 0.14);
         } else {
-          // Turn naturally to face player (or UFO if pointing!)
           const look = a.action === 'point_at_ufo' ? ufoPos : playerPos;
           const targetYaw = Math.atan2(look.x - a.position.x, look.z - a.position.z);
           a.root.rotation.y = THREE.MathUtils.lerp(a.root.rotation.y, targetYaw, 0.08);
-
-          // Deliver carried item to player when close
           if (a.heldProp && a.action === 'bring_item_to_player' && a.position.distanceTo(playerPos) < 1.8) {
             physics.releaseProp(a.heldProp, new THREE.Vector3(0, 0.2, 0));
             a.heldProp = null;
@@ -468,74 +552,106 @@ export function createCharactersSystem(
         }
         a.root.position.copy(a.position);
 
-        // Attach held physics object to RightHand bone!
         if (a.heldProp && a.bones.rightHand) {
           a.bones.rightHand.getWorldPosition(tmpVec);
           physics.moveGrabbedProp(a.heldProp, tmpVec);
         }
 
-        // Skeletal procedural animation on 73-joint Avaturn/Mixamo rig
-        const breath = Math.sin(a.breathPhase) * 0.025;
-        applyRotOffset(a, a.bones.spine1, breath, 0, 0);
-
-        const swing = moving ? Math.sin(a.walkPhase) * 0.42 : 0;
-        applyRotOffset(a, a.bones.leftUpLeg, swing, 0, 0);
-        applyRotOffset(a, a.bones.rightUpLeg, -swing, 0, 0);
-        applyRotOffset(a, a.bones.leftLeg, swing < 0 ? Math.abs(swing) * 0.55 : 0.05, 0, 0);
-        applyRotOffset(a, a.bones.rightLeg, -swing < 0 ? Math.abs(swing) * 0.55 : 0.05, 0, 0);
-
-        // Relaxed natural arms (relative to downward rest baseline!)
-        if (a.action === 'point_at_ufo') {
-          applyRotOffset(a, a.bones.rightArm, -2.35, 0, -0.25);
-          applyRotOffset(a, a.bones.rightForeArm, -0.15, 0, 0);
-          applyRotOffset(a, a.bones.leftArm, 0.04, 0, 0);
-        } else if (a.action === 'cover_head') {
-          applyRotOffset(a, a.bones.spine, 0.32, 0, 0);
-          applyRotOffset(a, a.bones.leftArm, -2.1, -0.35, 0.25);
-          applyRotOffset(a, a.bones.rightArm, -2.1, 0.35, -0.25);
-        } else if (a.heldProp) {
-          applyRotOffset(a, a.bones.rightArm, -1.15, 0.1, 0);
-          applyRotOffset(a, a.bones.rightForeArm, -0.55, 0, 0);
-          applyRotOffset(a, a.bones.leftArm, 0.04, 0, 0);
-        } else {
-          // Subtle relaxed arm swing & slight natural elbow bend
-          applyRotOffset(a, a.bones.leftArm, -swing * 0.65 + Math.sin(a.breathPhase) * 0.03, 0, 0);
-          applyRotOffset(a, a.bones.rightArm, swing * 0.65 - Math.sin(a.breathPhase) * 0.03, 0, 0);
-          applyRotOffset(a, a.bones.leftForeArm, -0.18, 0, 0);
-          applyRotOffset(a, a.bones.rightForeArm, -0.18, 0, 0);
-        }
-
-        // Subtle head nod toward player / sky
-        const headPitch = a.action === 'point_at_ufo' ? -0.38 : Math.sin(elapsed * 0.9 + a.breathPhase) * 0.04;
-        applyRotOffset(a, a.bones.head, headPitch, 0, 0);
-
-        // Real-time ARKit Lip-Sync from PositionalAudio AnalyserNode!
-        let mouthOpen = 0;
-        if (a.audio.isPlaying || performance.now() < a.speakingClipEnd) {
+        // Real-time multi-band ARKit Lip-Sync (low=jaw, mid=funnel/pucker, high=stretch/upper lip)!
+        let lowAmp = 0;
+        let midAmp = 0;
+        let highAmp = 0;
+        const isSpeaking = a.audio.isPlaying || performance.now() < a.speakingClipEnd;
+        if (isSpeaking) {
           a.analyser.getByteFrequencyData(a.analyserData);
-          let sum = 0;
-          for (let i = 1; i < 18; i++) sum += a.analyserData[i];
-          const amp = sum / (17 * 255);
-          mouthOpen = Math.min(0.95, amp * 3.8 + (a.audio.isPlaying ? 0.08 : 0));
+          let lSum = 0, mSum = 0, hSum = 0;
+          for (let i = 1; i < 6; i++) lSum += a.analyserData[i];
+          for (let i = 6; i < 18; i++) mSum += a.analyserData[i];
+          for (let i = 18; i < 40; i++) hSum += a.analyserData[i];
+          lowAmp = Math.min(1, (lSum / (5 * 255)) * 2.8 + 0.08);
+          midAmp = Math.min(1, (mSum / (12 * 255)) * 3.1);
+          highAmp = Math.min(1, (hSum / (22 * 255)) * 4.2);
         }
 
+        // Full-body breathing, hip weight shift, walk cycle & talking hand gestures!
+        const weightShift = moving ? 0 : Math.sin(elapsed * 0.8 + a.breathPhase * 0.4) * 0.04;
+        const breath = Math.sin(a.breathPhase) * 0.025;
+        applyRotOffset(a, a.bones.hips, 0, weightShift * 1.4, weightShift);
+        applyRotOffset(a, a.bones.spine1, breath, -weightShift, 0);
+
+        const swing = moving ? Math.sin(a.walkPhase) * 0.46 : 0;
+        applyRotOffset(a, a.bones.leftUpLeg, swing, 0, weightShift * 0.5);
+        applyRotOffset(a, a.bones.rightUpLeg, -swing, 0, -weightShift * 0.5);
+        applyRotOffset(a, a.bones.leftLeg, swing < 0 ? Math.abs(swing) * 0.62 : 0.04, 0, 0);
+        applyRotOffset(a, a.bones.rightLeg, -swing < 0 ? Math.abs(swing) * 0.62 : 0.04, 0, 0);
+
+        if (a.action === 'point_at_ufo') {
+          aimBoneLocal(a, a.bones.rightArm, -0.14, 0.62, 0.77);
+          aimBoneLocal(a, a.bones.rightForeArm, -0.08, 0.74, 0.66);
+          aimBoneLocal(a, a.bones.leftArm, 0.18, -0.96, 0.12);
+          aimBoneLocal(a, a.bones.leftForeArm, 0.06, -0.88, 0.44);
+        } else if (a.action === 'cover_head') {
+          applyRotOffset(a, a.bones.spine, 0.35, 0, 0);
+          aimBoneLocal(a, a.bones.leftArm, 0.46, 0.34, 0.82);
+          aimBoneLocal(a, a.bones.leftForeArm, -0.58, 0.68, 0.42);
+          aimBoneLocal(a, a.bones.rightArm, -0.46, 0.34, 0.82);
+          aimBoneLocal(a, a.bones.rightForeArm, 0.58, 0.68, 0.42);
+        } else if (a.heldProp) {
+          aimBoneLocal(a, a.bones.rightArm, -0.16, -0.56, 0.81);
+          aimBoneLocal(a, a.bones.rightForeArm, 0.08, 0.08, 0.99);
+          aimBoneLocal(a, a.bones.leftArm, 0.18, -0.96, 0.1);
+          aimBoneLocal(a, a.bones.leftForeArm, 0.06, -0.86, 0.46);
+        } else if (isSpeaking) {
+          // Natural bent-elbow conversational gestures synced to live voice syllables!
+          const g = Math.sin(elapsed * 4.4 + a.breathPhase) * 0.22 + lowAmp * 0.28;
+          aimBoneLocal(a, a.bones.rightArm, -0.24, -0.82, 0.52 + g * 0.2);
+          aimBoneLocal(a, a.bones.rightForeArm, 0.16, -0.18 + g * 0.55, 0.94);
+          aimBoneLocal(a, a.bones.leftArm, 0.22, -0.88, 0.38 - g * 0.12);
+          aimBoneLocal(a, a.bones.leftForeArm, -0.14, -0.32 - g * 0.35, 0.9);
+        } else if (!moving && a.idlePoseVariant === 1) {
+          // Relaxed crossed-arms / watchful stance variation
+          aimBoneLocal(a, a.bones.leftArm, 0.28, -0.82, 0.48);
+          aimBoneLocal(a, a.bones.leftForeArm, -0.84, -0.05, 0.52);
+          aimBoneLocal(a, a.bones.rightArm, -0.28, -0.82, 0.48);
+          aimBoneLocal(a, a.bones.rightForeArm, 0.84, 0.04, 0.52);
+        } else {
+          const lSw = moving ? -swing * 0.52 : breath * 0.5;
+          const rSw = moving ? swing * 0.52 : -breath * 0.5;
+          aimBoneLocal(a, a.bones.leftArm, 0.16, -0.96, 0.1 + lSw);
+          aimBoneLocal(a, a.bones.leftForeArm, 0.05, -0.84, 0.44 + Math.max(0, lSw) * 0.55);
+          aimBoneLocal(a, a.bones.rightArm, -0.16, -0.96, 0.1 + rSw);
+          aimBoneLocal(a, a.bones.rightForeArm, -0.05, -0.84, 0.44 + Math.max(0, rSw) * 0.55);
+        }
+
+        const headPitch = a.action === 'point_at_ufo' ? -0.42 : isSpeaking ? -lowAmp * 0.1 : Math.sin(elapsed * 0.7 + a.breathPhase) * 0.08;
+        const headYaw = moving ? 0 : Math.sin(elapsed * 0.45 + a.id.length) * 0.14;
+        applyRotOffset(a, a.bones.head, headPitch, headYaw, 0);
+
+        // Bind exact ARKit morph targets present in AvatarHead/Eyelashes/TeethLower
         setMorph(a, 'eyeBlinkLeft', a.blinkValue);
         setMorph(a, 'eyeBlinkRight', a.blinkValue);
-        setMorph(a, 'jawOpen', mouthOpen);
-        setMorph(a, 'mouthFunnel', mouthOpen * 0.25);
-        setMorph(a, 'mouthPucker', mouthOpen * 0.14);
+        setMorph(a, 'jawOpen', lowAmp * 0.92);
+        setMorph(a, 'mouthLowerDownLeft', lowAmp * 0.35);
+        setMorph(a, 'mouthLowerDownRight', lowAmp * 0.35);
+        setMorph(a, 'mouthFunnel', midAmp * 0.62);
+        setMorph(a, 'mouthPucker', midAmp * 0.38);
+        setMorph(a, 'mouthStretchLeft', highAmp * 0.55);
+        setMorph(a, 'mouthStretchRight', highAmp * 0.55);
+        setMorph(a, 'mouthUpperUpLeft', highAmp * 0.25);
+        setMorph(a, 'mouthUpperUpRight', highAmp * 0.25);
 
-        // Emotions on ARKit brow/eye/mouth blendshapes
         const isWarm = a.emotion === 'warm' || a.emotion === 'happy';
         const isScared = a.emotion === 'scared' || a.emotion === 'surprised';
         const isAngry = a.emotion === 'angry' || a.emotion === 'suspicious';
-        setMorph(a, 'mouthSmileLeft', isWarm ? 0.55 : 0);
-        setMorph(a, 'mouthSmileRight', isWarm ? 0.55 : 0);
-        setMorph(a, 'browInnerUp', isScared ? 0.72 : 0);
+        setMorph(a, 'mouthSmileLeft', isWarm ? 0.52 : 0);
+        setMorph(a, 'mouthSmileRight', isWarm ? 0.52 : 0);
+        setMorph(a, 'browInnerUp', isScared ? 0.76 : isSpeaking ? lowAmp * 0.35 : 0);
+        setMorph(a, 'browOuterUpLeft', isSpeaking ? midAmp * 0.25 : 0);
+        setMorph(a, 'browOuterUpRight', isSpeaking ? midAmp * 0.25 : 0);
         setMorph(a, 'eyeWideLeft', isScared ? 0.55 : 0);
         setMorph(a, 'eyeWideRight', isScared ? 0.55 : 0);
-        setMorph(a, 'browDownLeft', isAngry ? 0.75 : 0);
-        setMorph(a, 'browDownRight', isAngry ? 0.75 : 0);
+        setMorph(a, 'browDownLeft', isAngry ? 0.72 : 0);
+        setMorph(a, 'browDownRight', isAngry ? 0.72 : 0);
         setMorph(a, 'mouthFrownLeft', isAngry ? 0.45 : 0);
         setMorph(a, 'mouthFrownRight', isAngry ? 0.45 : 0);
       }
@@ -554,14 +670,12 @@ export function createCharactersSystem(
         const dist = Math.max(0.5, toNpc.length());
         toNpc.normalize();
         const dot = toNpc.dot(lookDir);
-        const score = dot * 2.2 - dist * 0.18;
-        if (score > bestScore) {
-          bestScore = score;
-          best = a.id;
-        }
+        const score = dot * 2.2 - dist * 0.16;
+        if (score > bestScore) { bestScore = score; best = a.id; }
       }
       return best;
     },
+    setStatusTag,
     speakClip,
     speakAudioBase64,
     commandAction,
@@ -569,12 +683,10 @@ export function createCharactersSystem(
       const pick: CharacterId = Math.random() < 0.45 ? 'viktor' : Math.random() < 0.7 ? 'yaroslav' : 'zhenya';
       speakClip(pick, 'glass_break', undefined, pick === 'viktor' ? 'angry' : 'surprised');
     },
-    notifyFlare: () => {
-      speakClip('zhenya', 'flare', undefined, 'happy');
-    },
+    notifyFlare: () => speakClip('zhenya', 'flare', undefined, 'happy'),
     notifyWaterSplash: (dropPos) => {
       for (const a of actors) {
-        if (a.splashCooldown <= 0 && a.position.distanceTo(dropPos) < 1.05) {
+        if (a.splashCooldown <= 0 && a.position.distanceTo(dropPos) < 1.1) {
           a.splashCooldown = 9;
           speakClip(a.id, 'water_splash', undefined, a.id === 'viktor' ? 'angry' : 'surprised');
           break;
@@ -583,7 +695,7 @@ export function createCharactersSystem(
     },
     notifyThrownProp: (prop) => {
       for (const a of actors) {
-        if (a.dodgeCooldown <= 0 && a.position.distanceTo(prop.mesh.position) < 1.5) {
+        if (a.dodgeCooldown <= 0 && a.position.distanceTo(prop.mesh.position) < 1.55) {
           a.dodgeCooldown = 7;
           a.position.x += a.position.x >= prop.mesh.position.x ? 0.55 : -0.55;
           speakClip(a.id, 'dodge', undefined, 'surprised');
@@ -592,13 +704,8 @@ export function createCharactersSystem(
       }
     },
     notifyTimeEvent: (kind) => {
-      if (kind === 'freeze' && !timeFreezeWarned) {
-        timeFreezeWarned = true;
-        speakClip('zhenya', 'freeze_laugh', undefined, 'happy');
-      } else if (kind === 'rewind' && !rewindWarned) {
-        rewindWarned = true;
-        speakClip('zhenya', 'rewind_wow', undefined, 'surprised');
-      }
+      if (kind === 'freeze' && !timeFreezeWarned) { timeFreezeWarned = true; speakClip('zhenya', 'freeze_laugh', undefined, 'happy'); }
+      else if (kind === 'rewind' && !rewindWarned) { rewindWarned = true; speakClip('zhenya', 'rewind_wow', undefined, 'surprised'); }
     },
     notifyUfoState: (state) => {
       if (state === 'appear') {
@@ -614,9 +721,7 @@ export function createCharactersSystem(
     },
     update,
     dispose: () => {
-      group.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) obj.geometry.dispose();
-      });
+      for (const a of actors) a.statusTex.dispose();
     },
   };
 }

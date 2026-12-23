@@ -85,6 +85,7 @@ export function createXrRig(
     onSpotCast: (mode: SpotTimeAction) => void;
     onPttStart: () => void;
     onPttStop: () => void;
+    onToggleVad: () => void;
     onSessionChange: (presenting: boolean) => void;
     onError: (msg: string) => void;
   },
@@ -105,6 +106,7 @@ export function createXrRig(
   let spotMode: SpotTimeAction = 'freeze';
   let snapCooldown = 0;
   let hapticsTimer = 0;
+  let heavyHapticTimer = 0;
   let moveSpeed = 0;
   let verticalVel = 0;
   let grounded = true;
@@ -176,7 +178,10 @@ export function createXrRig(
       rig.handedness = 'none';
       rig.rayLine.visible = false;
       if (rig.grabbedProp) {
-        physics.releaseProp(rig.grabbedProp, new THREE.Vector3());
+        const other = rigs.find((r) => r.index !== index);
+        if (!other || other.grabbedProp !== rig.grabbedProp) {
+          physics.releaseProp(rig.grabbedProp, new THREE.Vector3());
+        }
         rig.grabbedProp = null;
       }
     });
@@ -208,6 +213,23 @@ export function createXrRig(
     const tryGrab = () => {
       if (rig.grabbedProp || rig.grabbedCloth) return;
       rig.grip.getWorldPosition(tempVec);
+
+      // Two-handed assist: allow second hand to latch onto a heavy prop held by the first hand!
+      const other = rigs.find((r) => r.index !== index);
+      if (
+        other?.grabbedProp &&
+        physics.isHeavyProp(other.grabbedProp) &&
+        other.grabbedProp.mesh.position.distanceTo(tempVec) < 0.95
+      ) {
+        rig.grabbedProp = other.grabbedProp;
+        rig.samples.length = 0;
+        const invQ = rig.grip.getWorldQuaternion(tempQuat).clone().invert();
+        rig.grabOffsetLocal.copy(other.grabbedProp.mesh.position).sub(tempVec).applyQuaternion(invQ);
+        rig.grabQuatOffset.copy(invQ).multiply(other.grabbedProp.mesh.quaternion);
+        pulseRig(rig, 0.42, 48);
+        return;
+      }
+
       if (cloth.tryGrabNode(tempVec, `vr_${index}`, 0.42)) {
         rig.grabbedCloth = true;
         pulseRig(rig, 0.3, 35);
@@ -231,7 +253,7 @@ export function createXrRig(
       rig.grabOffsetLocal.copy(candidate.mesh.position).sub(tempVec).applyQuaternion(invQ);
       rig.grabQuatOffset.copy(invQ).multiply(candidate.mesh.quaternion);
       physics.grabProp(candidate, `vr_${index}`);
-      pulseRig(rig, 0.45, 50);
+      pulseRig(rig, physics.isHeavyProp(candidate) ? 0.65 : 0.4, physics.isHeavyProp(candidate) ? 70 : 45);
     };
 
     const tryRelease = () => {
@@ -243,7 +265,12 @@ export function createXrRig(
         return;
       }
       if (rig.grabbedProp) {
-        physics.releaseProp(rig.grabbedProp, throwVel);
+        const other = rigs.find((r) => r.index !== index);
+        if (other && other.grabbedProp === rig.grabbedProp) {
+          physics.grabProp(rig.grabbedProp, `vr_${other.index}`);
+        } else {
+          physics.releaseProp(rig.grabbedProp, throwVel);
+        }
         rig.grabbedProp = null;
         rig.samples.length = 0;
         pulseRig(rig, 0.28, 30);
@@ -382,9 +409,32 @@ export function createXrRig(
       rig.fingers = { trigger: triggerVal, grip: gripVal, thumb: thumbTouch };
 
       if (rig.grabbedProp) {
-        const tPos = rig.grabOffsetLocal.clone().applyQuaternion(rig.worldQuat).add(rig.worldPos);
-        const tQuat = rig.worldQuat.clone().multiply(rig.grabQuatOffset);
-        physics.moveGrabbedProp(rig.grabbedProp, tPos, tQuat);
+        const other = rigs.find((r) => r.index !== rig.index);
+        const twoHanded = Boolean(other && other.grabbedProp === rig.grabbedProp && other.inputSource);
+        const isHeavy = physics.isHeavyProp(rig.grabbedProp);
+
+        if (twoHanded && other) {
+          // Move shared heavy prop only once per frame from rig 0 using midpoint of both hands
+          if (rig.index === 0) {
+            const p0 = rig.grabOffsetLocal.clone().applyQuaternion(rig.worldQuat).add(rig.worldPos);
+            const p1 = other.grabOffsetLocal.clone().applyQuaternion(other.worldQuat).add(other.worldPos);
+            const midPos = p0.add(p1).multiplyScalar(0.5);
+            const tQuat = rig.worldQuat.clone().multiply(rig.grabQuatOffset);
+            physics.moveGrabbedProp(rig.grabbedProp, midPos, tQuat, true);
+          }
+        } else {
+          const tPos = rig.grabOffsetLocal.clone().applyQuaternion(rig.worldQuat).add(rig.worldPos);
+          const tQuat = rig.worldQuat.clone().multiply(rig.grabQuatOffset);
+          physics.moveGrabbedProp(rig.grabbedProp, tPos, tQuat, false);
+
+          if (isHeavy) {
+            heavyHapticTimer += dt;
+            if (heavyHapticTimer >= 0.11) {
+              heavyHapticTimer = 0;
+              pulseRig(rig, 0.52, 85);
+            }
+          }
+        }
 
         if (rig.grabbedProp.kind === 'gel_ball' || rig.grabbedProp.kind === 'foam_block' || rig.grabbedProp.kind === 'crush_can') {
           physics.setPropSqueeze(rig.grabbedProp, triggerVal);
@@ -402,7 +452,7 @@ export function createXrRig(
         const thumbClick = Boolean(gp.buttons[3]?.pressed);
 
         // CONFLICT-FREE QUEST 3 BUTTONS:
-        // Left X -> Pause/Resume Time | Left Y -> Rewind | Left Stick Click -> Push-to-Talk Mic
+        // Left X -> Pause/Resume Time | Left Y -> Rewind | Left Stick Click -> Toggle Auto-VAD Mic
         // Right A -> JUMP | Right B -> Chrono Spot-Ray / Cycle
         if (rig.handedness === 'left') {
           if (btn4 && !rig.prevBtn4) {
@@ -415,8 +465,10 @@ export function createXrRig(
             watch.pressFeedback('rewind');
             pulseRig(rig, 0.6, 80);
           }
-          if (thumbClick && !rig.prevThumbClick) callbacks.onPttStart();
-          if (!thumbClick && rig.prevThumbClick) callbacks.onPttStop();
+          if (thumbClick && !rig.prevThumbClick) {
+            callbacks.onToggleVad();
+            pulseRig(rig, 0.35, 40);
+          }
 
           if (gp.axes.length >= 4) {
             const mx = gp.axes[2] ?? 0;

@@ -8,6 +8,8 @@ export interface EnvironmentHandle {
   walkableZones: WalkableZone[];
   beaconButtonMeshes: THREE.Mesh[];
   beaconWorldPos: THREE.Vector3;
+  electricalBoxPos: THREE.Vector3;
+  ventSteamPos: THREE.Vector3;
   setBeaconState: (state: 'idle' | 'ready' | 'active') => void;
   envMap: THREE.Texture;
   sampleGroundHeight: (x: number, z: number) => number;
@@ -105,7 +107,7 @@ function createSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: number
 function buildProceduralEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color('#0c1118');
+  envScene.background = new THREE.Color('#161e2a');
 
   const moonSoftbox = new THREE.Mesh(
     new THREE.CircleGeometry(10, 20),
@@ -116,10 +118,10 @@ function buildProceduralEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
   envScene.add(moonSoftbox);
 
   const cityBand = new THREE.Mesh(
-    new THREE.CylinderGeometry(24, 24, 3.2, 24, 1, true),
-    new THREE.MeshBasicMaterial({ color: '#453629', side: THREE.BackSide }),
+    new THREE.CylinderGeometry(24, 24, 5.4, 24, 1, true),
+    new THREE.MeshBasicMaterial({ color: '#564334', side: THREE.BackSide }),
   );
-  cityBand.position.y = -0.6;
+  cityBand.position.y = -1.2;
   envScene.add(cityBand);
 
   const sodiumAccent = new THREE.Mesh(
@@ -312,6 +314,20 @@ export function createEnvironment(
   doorGlow.position.set(1.55, 2.15, 4.0);
   group.add(doorGlow);
 
+  // Damaged sparking electrical junction box on exterior shack wall (atmospheric hazard!)
+  const elecBox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.48, 0.36), darkSteelMat);
+  elecBox.position.set(1.94, 1.32, 2.3);
+  elecBox.castShadow = true;
+  group.add(elecBox);
+  const conduit = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.15, 8), rustedSteelMat);
+  conduit.position.set(1.96, 2.08, 2.3);
+  group.add(conduit);
+  const elecFaultMat = new THREE.MeshBasicMaterial({ color: '#e63a2e' });
+  const elecFaultLed = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), elecFaultMat);
+  elecFaultLed.position.set(1.84, 1.44, 2.3);
+  group.add(elecFaultLed);
+  const electricalBoxPos = new THREE.Vector3(1.82, 1.32, 2.3);
+
   // --- 3. HVAC UNIT & ANTENNA MAST ---
   addSolidBox(4.8, 0.68, -4.6, 2.6, 1.36, 1.9, rustedSteelMat, true);
   const fanGroup = new THREE.Group();
@@ -323,6 +339,7 @@ export function createEnvironment(
     fanGroup.add(b);
   }
   group.add(fanGroup);
+  const ventSteamPos = new THREE.Vector3(4.2, 1.52, -4.6);
 
   // Tall steel antenna mast on west-front corner (holds Verlet wind flag!)
   addSolidBox(-6.8, 0.22, -5.8, 1.0, 0.44, 1.0, darkSteelMat, true);
@@ -545,6 +562,7 @@ export function createEnvironment(
     }
 
     mastBeacon.visible = Math.sin(elapsed * 2.5) > 0.25;
+    elecFaultLed.visible = Math.sin(elapsed * 19.0) > -0.2;
     for (const sp of spireBeacons) {
       sp.mesh.visible = Math.sin(elapsed * 1.8 + sp.phase) > 0.2;
     }
@@ -590,7 +608,7 @@ export function createEnvironment(
       }
       staticCtx.fillStyle = '#e8a24a';
       staticCtx.font = 'bold 10px monospace';
-      staticCtx.fillText(ufoPulse > 0.45 ? 'АНOМАЛИЯ!' : 'СИГНАЛ', 8, 14);
+      staticCtx.fillText(ufoPulse > 0.45 ? 'АНОМАЛІЯ!' : 'СИГНАЛ', 8, 14);
       staticTex.needsUpdate = true;
     }
   };
@@ -613,6 +631,8 @@ export function createEnvironment(
     walkableZones,
     beaconButtonMeshes: [beaconBtn],
     beaconWorldPos,
+    electricalBoxPos,
+    ventSteamPos,
     setBeaconState,
     envMap,
     sampleGroundHeight,

@@ -1,11 +1,19 @@
 import * as THREE from 'three';
+import type { MicStatus } from './npcBrain';
 import type { SpotTimeAction, TimeMode } from './types';
 
 export interface WristwatchHandle {
   group: THREE.Group;
   toggleButtonWorldPos: THREE.Vector3;
   rewindButtonWorldPos: THREE.Vector3;
-  updateDisplay: (remainingTime: number, timeLimit: number, mode: TimeMode, spotMode: SpotTimeAction) => void;
+  updateDisplay: (
+    remainingTime: number,
+    timeLimit: number,
+    mode: TimeMode,
+    spotMode: SpotTimeAction,
+    micLevel?: number,
+    micStatus?: MicStatus,
+  ) => void;
   pressFeedback: (which: 'toggle' | 'rewind') => void;
   dispose: () => void;
 }
@@ -67,18 +75,19 @@ export function createWristwatch(): WristwatchHandle {
     group,
     toggleButtonWorldPos,
     rewindButtonWorldPos,
-    updateDisplay: (remaining, limit, mode, spotMode) => {
+    updateDisplay: (remaining, limit, mode, spotMode, micLevel = 0, micStatus = 'off') => {
       toggleBtn.getWorldPosition(toggleButtonWorldPos);
       rewindBtn.getWorldPosition(rewindButtonWorldPos);
       if (tToggle > 0) { tToggle -= 0.016; toggleBtn.position.x = 0.042; } else toggleBtn.position.x = 0.048;
       if (tRewind > 0) { tRewind -= 0.016; rewindBtn.position.x = 0.042; } else rewindBtn.position.x = 0.048;
 
       const accent = mode === 'running' ? (remaining < 10 ? '#e8a24a' : '#e07a72') : mode === 'rewinding' ? '#e8a24a' : '#9dc4de';
-      ringMat.color.set(accent);
+      ringMat.color.set(micStatus === 'listening' ? '#7ae3a8' : accent);
       toggleBtnMat.color.set(mode === 'running' ? '#e07a72' : '#9dc4de');
 
       const txt = remaining.toFixed(1);
-      const key = `${txt}_${mode}_${spotMode}`;
+      const micStep = Math.round(micLevel * 12);
+      const key = `${txt}_${mode}_${spotMode}_${micStep}_${micStatus}`;
       if (key === lastKey) return;
       lastKey = key;
 
@@ -98,18 +107,32 @@ export function createWristwatch(): WristwatchHandle {
 
       ctx.fillStyle = '#eef3f7';
       ctx.textAlign = 'center';
-      ctx.font = '700 62px ui-monospace, monospace';
-      ctx.fillText(txt, 128, 140);
+      ctx.font = '700 58px ui-monospace, monospace';
+      ctx.fillText(txt, 128, 134);
 
       ctx.fillStyle = accent;
-      ctx.font = '700 20px system-ui, sans-serif';
-      ctx.fillText(mode === 'running' ? 'ХІД' : mode === 'rewinding' ? 'ВІДМОТ.' : 'ПАУЗА', 128, 178);
+      ctx.font = '700 18px system-ui, sans-serif';
+      ctx.fillText(mode === 'running' ? 'ХІД' : mode === 'rewinding' ? 'ВІДМОТ.' : 'ПАУЗА', 128, 162);
 
-      const spotLabel = spotMode === 'freeze' ? 'ПРОМІНЬ: ЗАМ.' : spotMode === 'accelerate' ? 'ПРОМІНЬ: ПРИСК.' : 'ПРОМІНЬ: ВІДМ.';
-      ctx.fillStyle = 'rgba(195,212,226,0.82)';
-      ctx.font = '600 14px ui-monospace, monospace';
-      ctx.fillText(spotLabel, 128, 210);
-      ctx.fillText('ПУСК / СКИД', 128, 78);
+      // Live microphone VU bar!
+      const barW = 136;
+      const barX = 128 - barW / 2;
+      ctx.fillStyle = 'rgba(255,255,255,0.15)';
+      ctx.fillRect(barX, 178, barW, 12);
+      ctx.fillStyle = micStatus === 'listening' ? '#7ae3a8' : micStatus === 'thinking' ? '#e8a24a' : '#7fd4ff';
+      ctx.fillRect(barX, 178, barW * Math.min(1, micLevel), 12);
+
+      const mLabel =
+        micStatus === 'listening' ? 'МІК: СЛУХАЄ...' :
+        micStatus === 'thinking' ? 'МІК: ДУМАЄ...' :
+        micStatus === 'ready' ? 'МІК: АВТО (VAD)' : 'МІК: ВИМК.';
+      ctx.fillStyle = micStatus === 'listening' ? '#7ae3a8' : 'rgba(195,212,226,0.86)';
+      ctx.font = '700 14px ui-monospace, monospace';
+      ctx.fillText(mLabel, 128, 212);
+
+      const spotLabel = spotMode === 'freeze' ? 'ЗАМ.' : spotMode === 'accelerate' ? 'ПРИСК.' : 'ВІДМ.';
+      ctx.fillStyle = 'rgba(180,200,218,0.75)';
+      ctx.fillText(`ПРОМІНЬ: ${spotLabel}`, 128, 76);
       tex.needsUpdate = true;
     },
     pressFeedback: (w) => {

@@ -99,7 +99,8 @@ export interface PhysicsWorldHandle {
   getPropByMesh: (obj: THREE.Object3D) => PhysicsProp | null;
   findNearestProp: (worldPos: THREE.Vector3, maxDist: number) => PhysicsProp | null;
   grabProp: (prop: PhysicsProp, handId: string) => void;
-  moveGrabbedProp: (prop: PhysicsProp, targetPos: THREE.Vector3, targetQuat?: THREE.Quaternion) => void;
+  moveGrabbedProp: (prop: PhysicsProp, targetPos: THREE.Vector3, targetQuat?: THREE.Quaternion, twoHanded?: boolean) => void;
+  isHeavyProp: (prop: PhysicsProp) => boolean;
   setPropSqueeze: (prop: PhysicsProp, squeezeValue: number) => void;
   setPropGadgetActive: (prop: PhysicsProp, active: boolean) => void;
   togglePropGadget: (prop: PhysicsProp) => boolean;
@@ -109,7 +110,12 @@ export interface PhysicsWorldHandle {
   clearSpawnedProps: () => void;
   getWaterEmitters: () => PourEmitter[];
   updateHandProximity: (handPositions: THREE.Vector3[], onThaw?: (p: PhysicsProp, h: number) => void) => number[];
-  update: (delta: number, elapsed: number, chronoDomes: ChronoDomeState[]) => void;
+  update: (
+    delta: number,
+    elapsed: number,
+    chronoDomes: ChronoDomeState[],
+    ufoBeam?: { active: boolean; x: number; z: number; radius: number },
+  ) => void;
   dispose: () => void;
 }
 
@@ -903,7 +909,12 @@ export async function createPhysicsWorld(
     return p.gadgetActive;
   };
 
-  const update = (delta: number, elapsed: number, chronoDomes: ChronoDomeState[]) => {
+  const update = (
+    delta: number,
+    elapsed: number,
+    chronoDomes: ChronoDomeState[],
+    ufoBeam?: { active: boolean; x: number; z: number; radius: number },
+  ) => {
     const dt = Math.min(delta, 0.045);
     const upVec = new THREE.Vector3();
 
@@ -928,7 +939,6 @@ export async function createPhysicsWorld(
           upVec.set(1, 0, 0).applyQuaternion(p.mesh.quaternion).normalize();
           const nozzleWorld = p.mesh.position.clone().addScaledVector(upVec, 0.14).add(new THREE.Vector3(0, 0.22, 0));
           fx.emitFoamJet(nozzleWorld, upVec);
-          // Apply real opposing thrust impulse if not held (spins and flies wildly across the roof!)
           if (!p.grabbedBy && !p.spotFrozen) {
             const recoil = upVec.clone().multiplyScalar(-dt * 12.5);
             p.body.applyImpulse({ x: recoil.x, y: recoil.y * 0.4 + dt * 2.2, z: recoil.z }, true);
@@ -936,7 +946,6 @@ export async function createPhysicsWorld(
           }
         }
 
-        // Single-object spot rewind!
         if (p.spotRewindTimer > 0) {
           p.spotRewindTimer -= dt;
           const snap = p.history.pop();
@@ -945,12 +954,24 @@ export async function createPhysicsWorld(
           continue;
         }
 
-        // Keep per-object spot freeze or Chrono-Dome 0.1x slow-motion!
         if (p.spotFrozen) {
           p.body.setLinvel({ x: 0, y: 0, z: 0 }, false);
           p.body.setAngvel({ x: 0, y: 0, z: 0 }, false);
           continue;
         }
+
+        // Antigravity tug inside UFO searchlight beam: lifts loose objects eerily off the wet roof!
+        if (
+          ufoBeam?.active &&
+          !p.grabbedBy &&
+          Math.hypot(p.mesh.position.x - ufoBeam.x, p.mesh.position.z - ufoBeam.z) < ufoBeam.radius &&
+          p.mesh.position.y < 14
+        ) {
+          const mass = Math.max(0.5, p.body.mass());
+          p.body.applyImpulse({ x: 0, y: mass * 11.4 * dt, z: 0 }, true);
+          p.body.wakeUp();
+        }
+
         const localScale = getLocalDomeScale(p.mesh.position, chronoDomes);
         if (localScale < 0.5) {
           const lv = p.body.linvel();
@@ -965,7 +986,6 @@ export async function createPhysicsWorld(
       world.timestep = dt;
       world.step(eventQueue);
 
-      // Process collisions: audio, haptics, shattering, and chrono-grenade detonation!
       const nowMs = performance.now();
       eventQueue.drainCollisionEvents((h1, h2, started) => {
         if (!started) return;
@@ -978,7 +998,6 @@ export async function createPhysicsWorld(
         const v2 = b2.linvel();
         const relSpeed = Math.hypot(v1.x - v2.x, v1.y - v2.y, v1.z - v2.z);
 
-        // Shatter breakables on hard impact!
         if (relSpeed > 3.2) {
           for (const p of [pA, pB]) {
             if (p && !p.broken && (p.kind === 'glass_bottle' || p.kind === 'glass_lamp' || p.kind === 'monitor')) {
@@ -986,7 +1005,16 @@ export async function createPhysicsWorld(
             }
           }
         }
-        // Detonate armed Chrono-Grenade into 3.5m slow-mo sphere!
+        // Bright orange-white sparks when metal hits concrete or another metal object hard!
+        if (relSpeed > 2.6) {
+          const kA = handleToKind.get(h1);
+          const kB = handleToKind.get(h2);
+          const metalKinds = ['barrel', 'battery', 'extinguisher', 'flashlight', 'crush_can', 'monitor'];
+          if ((kA && metalKinds.includes(kA)) || (kB && metalKinds.includes(kB))) {
+            const t = b1.translation();
+            fx.emitSparks(new THREE.Vector3(t.x, t.y, t.z), 12);
+          }
+        }
         for (const p of [pA, pB]) {
           if (p && p.kind === 'chrono_grenade' && p.chronoArmed && relSpeed > 0.65) {
             p.chronoArmed = false;
@@ -1155,17 +1183,22 @@ export async function createPhysicsWorld(
       p.body.setAngvel({ x: 0, y: 0, z: 0 }, false);
       predictTrajectory(p, true);
     },
-    moveGrabbedProp: (p, targetPos, targetQuat) => {
+    isHeavyProp: (p) => p.kind === 'barrel' || p.kind === 'crate' || p.kind === 'debris' || p.kind === 'battery' || p.kind === 'monitor',
+    moveGrabbedProp: (p, targetPos, targetQuat, twoHanded = false) => {
       const prev = p.mesh.position.clone();
       const clamped = targetPos.clone();
       if (clamped.y < 0.08) clamped.y = 0.08;
-      p.mesh.position.copy(clamped);
-      p.body.setTranslation({ x: clamped.x, y: clamped.y, z: clamped.z }, true);
+      const heavy = p.kind === 'barrel' || p.kind === 'crate' || p.kind === 'debris' || p.kind === 'battery' || p.kind === 'monitor';
+      // Realistic physical weight lag! Heavy objects trail behind 1 hand, snap confidently with 2 hands.
+      const followRate = heavy ? (twoHanded ? 0.72 : 0.16) : 0.92;
+      p.mesh.position.lerp(clamped, followRate);
+      if (heavy && !twoHanded) p.mesh.position.y = Math.max(0.08, p.mesh.position.y - 0.008);
+      p.body.setTranslation({ x: p.mesh.position.x, y: p.mesh.position.y, z: p.mesh.position.z }, true);
       if (targetQuat) {
-        p.mesh.quaternion.copy(targetQuat);
-        p.body.setRotation({ x: targetQuat.x, y: targetQuat.y, z: targetQuat.z, w: targetQuat.w }, true);
+        p.mesh.quaternion.slerp(targetQuat, followRate);
+        p.body.setRotation({ x: p.mesh.quaternion.x, y: p.mesh.quaternion.y, z: p.mesh.quaternion.z, w: p.mesh.quaternion.w }, true);
       }
-      const dragVel = clamped.clone().sub(prev).multiplyScalar(18);
+      const dragVel = p.mesh.position.clone().sub(prev).multiplyScalar(18);
       if (dragVel.lengthSq() > 0.08) p.storedLinvel.lerp(dragVel, 0.35);
       predictTrajectory(p, true);
     },

@@ -16,6 +16,7 @@ interface AlienEntity {
   breathPhase: number;
   alertDistraction: THREE.Vector3 | null;
   distractionTimer: number;
+  blindedTimer: number;
   active: boolean;
 }
 
@@ -24,6 +25,7 @@ export interface AliensHandle {
   spawnSquad: (centerZ?: number) => void;
   hideAll: () => void;
   distractAt: (worldPos: THREE.Vector3, durationSec?: number) => void;
+  checkFlashlightGlare: (lightOrigin: THREE.Vector3, lightDir: THREE.Vector3) => void;
   isAnyVisible: () => boolean;
   update: (
     elapsed: number,
@@ -39,94 +41,87 @@ function createAlienMesh(index: number, skinMat: THREE.Material, eyeMat: THREE.M
   const root = new THREE.Group();
   root.name = `alien_entity_${index}`;
 
-  // Slender tall eerie humanoid silhouette (~2.25m!)
-  const pelvis = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.16, 4, 10), skinMat);
+  // Tall thin predatory biomechanical humanoid (~2.32m!) with wet dark exoskeleton
+  const pelvis = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.14, 4, 10), skinMat);
   pelvis.position.y = 1.08;
   pelvis.rotation.z = Math.PI / 2;
   pelvis.castShadow = true;
   root.add(pelvis);
 
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.1, 0.68, 12), skinMat);
-  torso.position.y = 1.46;
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.085, 0.72, 12), skinMat);
+  torso.position.y = 1.48;
   torso.castShadow = true;
   root.add(torso);
 
-  // Faint bioluminescent sternum slit (very dim, realistic eerie glow!)
-  const chestGlow = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.14, 0.025), eyeMat);
-  chestGlow.position.set(0, 1.54, 0.13);
-  root.add(chestGlow);
+  // Subtle dorsal biomechanical spine ridge
+  const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.62, 0.08), skinMat);
+  ridge.position.set(0, 1.5, -0.11);
+  ridge.castShadow = true;
+  root.add(ridge);
 
-  // Head group tracking player / distractions smoothly
   const head = new THREE.Group();
-  head.position.set(0, 1.92, 0.02);
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 12), skinMat);
-  skull.scale.set(0.84, 1.24, 1.02);
-  skull.position.y = 0.1;
+  head.position.set(0, 1.96, 0.05);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), skinMat);
+  skull.scale.set(0.8, 1.32, 1.12);
+  skull.position.y = 0.09;
   skull.castShadow = true;
   head.add(skull);
 
-  // Subtle recessed pale-amber/ice-white bioluminescent eyes
-  for (const ex of [-0.048, 0.048]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.019, 8, 6), eyeMat);
-    eye.scale.set(1.25, 0.62, 0.5);
-    eye.position.set(ex, 0.11, 0.125);
+  for (const ex of [-0.046, 0.046]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.017, 8, 6), eyeMat);
+    eye.scale.set(1.3, 0.55, 0.5);
+    eye.position.set(ex, 0.1, 0.13);
     head.add(eye);
   }
   root.add(head);
 
-  // Elongated arms
   const makeArm = (side: -1 | 1): THREE.Group => {
     const arm = new THREE.Group();
-    arm.position.set(side * 0.2, 1.72, 0);
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.44, 4, 8), skinMat);
-    upper.position.y = -0.25;
+    arm.position.set(side * 0.21, 1.78, 0);
+    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.48, 4, 8), skinMat);
+    upper.position.y = -0.27;
     upper.castShadow = true;
     arm.add(upper);
-    const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.46, 4, 8), skinMat);
-    fore.position.set(side * 0.02, -0.68, 0.06);
-    fore.rotation.x = -0.2;
+    const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.52, 4, 8), skinMat);
+    fore.position.set(side * 0.02, -0.74, 0.08);
+    fore.rotation.x = -0.28;
     fore.castShadow = true;
     arm.add(fore);
     root.add(arm);
     return arm;
   };
 
-  // Elongated legs
   const makeLeg = (side: -1 | 1): THREE.Group => {
     const leg = new THREE.Group();
     leg.position.set(side * 0.11, 1.06, 0);
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.48, 4, 8), skinMat);
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.52, 4, 8), skinMat);
     thigh.position.y = -0.28;
     thigh.castShadow = true;
     leg.add(thigh);
-    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.48, 4, 8), skinMat);
-    shin.position.set(0, -0.78, -0.02);
+    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.5, 4, 8), skinMat);
+    shin.position.set(0, -0.8, -0.02);
     shin.castShadow = true;
     leg.add(shin);
     root.add(leg);
     return leg;
   };
 
-  const leftArm = makeArm(-1);
-  const rightArm = makeArm(1);
-  const leftLeg = makeLeg(-1);
-  const rightLeg = makeLeg(1);
-
   return {
     id: index,
     root,
     head,
     torso,
-    leftArm,
-    rightArm,
-    leftLeg,
-    rightLeg,
+    leftArm: makeArm(-1),
+    rightArm: makeArm(1),
+    leftLeg: makeLeg(-1),
+    rightLeg: makeLeg(1),
     pos: new THREE.Vector3(),
     target: new THREE.Vector3(),
-    walkPhase: index * 1.8,
+    walkPhase: index * 1.9,
     breathPhase: index * 2.3,
     alertDistraction: null,
     distractionTimer: 0,
+    blindedTimer: 0,
     active: false,
   };
 }
@@ -147,15 +142,15 @@ export function createAliensSystem(): AliensHandle {
   const group = new THREE.Group();
   group.name = 'alien_entities_root';
 
+  // Wet dark biomechanical exoskeleton catching sharp moonlight & lightning speculars!
   const skinMat = new THREE.MeshPhysicalMaterial({
-    color: '#181c22',
-    roughness: 0.34,
-    metalness: 0.18,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.25,
+    color: '#11151b',
+    roughness: 0.22,
+    metalness: 0.32,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.14,
   });
-
-  const eyeMat = new THREE.MeshBasicMaterial({ color: '#9fcce0' });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: '#9ec4d8' });
 
   const entities: AlienEntity[] = [0, 1, 2].map((i) => {
     const e = createAlienMesh(i, skinMat, eyeMat);
@@ -165,28 +160,22 @@ export function createAliensSystem(): AliensHandle {
   });
 
   const spawnSquad = (centerZ = -27) => {
-    const offsets: [number, number][] = [
-      [-1.8, 0],
-      [2.6, -2.1],
-      [0.4, 3.2],
-    ];
+    const offsets: [number, number][] = [[-2.0, -0.5], [2.4, -2.5], [0.2, 4.0]];
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
       e.active = true;
       e.root.visible = true;
       e.pos.set(offsets[i][0], 0, centerZ + offsets[i][1]);
-      e.target.set(offsets[i][0] * 0.65, 0, centerZ + 4.5 + i * 1.4);
+      e.target.set(i === 2 ? 0.0 : offsets[i][0] * 0.4, 0, i === 2 ? -13.5 : centerZ + 6.5);
       e.root.position.copy(e.pos);
       e.alertDistraction = null;
       e.distractionTimer = 0;
+      e.blindedTimer = 0;
     }
   };
 
   const hideAll = () => {
-    for (const e of entities) {
-      e.active = false;
-      e.root.visible = false;
-    }
+    for (const e of entities) { e.active = false; e.root.visible = false; }
   };
 
   const distractAt = (worldPos: THREE.Vector3, durationSec = 7.0) => {
@@ -197,10 +186,22 @@ export function createAliensSystem(): AliensHandle {
     }
   };
 
+  const checkFlashlightGlare = (lightOrigin: THREE.Vector3, lightDir: THREE.Vector3) => {
+    const toAlien = new THREE.Vector3();
+    for (const e of entities) {
+      if (!e.active) continue;
+      toAlien.copy(e.pos).add(new THREE.Vector3(0, 1.8, 0)).sub(lightOrigin);
+      const dist = toAlien.length();
+      if (dist < 24 && toAlien.normalize().dot(lightDir) > 0.88) {
+        e.blindedTimer = 1.6;
+      }
+    }
+  };
+
   const tmpLook = new THREE.Vector3();
 
   const update = (
-    _elapsed: number,
+    elapsed: number,
     delta: number,
     timeMode: TimeMode,
     playerPos: THREE.Vector3,
@@ -210,71 +211,74 @@ export function createAliensSystem(): AliensHandle {
 
     for (const e of entities) {
       if (!e.active) continue;
-      const tScale = localTimeScale(e.pos, timeMode, chronoDomes);
-      const dt = clampedDt * tScale;
+      const dt = clampedDt * localTimeScale(e.pos, timeMode, chronoDomes);
+      if (dt === 0) continue;
 
-      if (dt !== 0) {
-        e.breathPhase += Math.abs(dt) * 1.6;
-        if (e.distractionTimer > 0) {
-          e.distractionTimer = Math.max(0, e.distractionTimer - Math.abs(dt));
-          if (e.distractionTimer === 0) e.alertDistraction = null;
-        }
-
-        const goal = e.alertDistraction ?? e.target;
-        const toGoal = tmpLook.copy(goal).sub(e.pos);
-        toGoal.y = 0;
-        const dist = toGoal.length();
-
-        const isMoving = dist > 1.8 && !e.alertDistraction;
-        if (isMoving) {
-          toGoal.normalize();
-          e.pos.addScaledVector(toGoal, dt * 1.15);
-          e.walkPhase += dt * 3.4;
-        } else {
-          // Subtle idle shift
-          e.walkPhase += dt * 0.25;
-        }
-
-        // Smooth facing angle toward distraction or player
-        const lookPos = e.alertDistraction ?? playerPos;
-        const yaw = Math.atan2(lookPos.x - e.pos.x, lookPos.z - e.pos.z);
-        e.root.rotation.y = THREE.MathUtils.lerp(e.root.rotation.y, yaw, Math.min(1, Math.abs(dt) * 2.4));
-
-        // Breathing & bipedal stride limb articulation
-        e.torso.scale.set(
-          1 + Math.sin(e.breathPhase) * 0.04,
-          1,
-          1 + Math.sin(e.breathPhase) * 0.06,
-        );
-        const swing = isMoving ? Math.sin(e.walkPhase) * 0.36 : Math.sin(e.breathPhase * 0.6) * 0.04;
-        e.leftLeg.rotation.x = swing;
-        e.rightLeg.rotation.x = -swing;
-        e.leftArm.rotation.x = -swing * 0.7;
-        e.rightArm.rotation.x = swing * 0.7;
-        e.head.rotation.x = Math.sin(e.breathPhase * 0.7) * 0.07;
-        e.head.rotation.z = Math.cos(e.breathPhase * 0.5) * 0.05;
-
-        // Keep on helipad roof cleanly
-        e.pos.x = THREE.MathUtils.clamp(e.pos.x, -8.5, 8.5);
-        e.pos.z = THREE.MathUtils.clamp(e.pos.z, -34.5, -20.5);
-        e.root.position.set(e.pos.x, Math.abs(Math.sin(e.walkPhase)) * (isMoving ? 0.04 : 0), e.pos.z);
+      e.breathPhase += Math.abs(dt) * 1.8;
+      if (e.distractionTimer > 0) {
+        e.distractionTimer = Math.max(0, e.distractionTimer - Math.abs(dt));
+        if (e.distractionTimer === 0) e.alertDistraction = null;
       }
+      if (e.blindedTimer > 0) e.blindedTimer = Math.max(0, e.blindedTimer - Math.abs(dt));
+
+      // Stalk continuously across helipad AND onto the metal bridge!
+      const goal = e.alertDistraction ?? e.target;
+      const toGoal = tmpLook.copy(goal).sub(e.pos);
+      toGoal.y = 0;
+      const dist = toGoal.length();
+      const moving = dist > 1.6 && e.blindedTimer <= 0 && !e.alertDistraction;
+
+      if (moving) {
+        toGoal.normalize();
+        e.pos.addScaledVector(toGoal, dt * 1.05);
+        e.walkPhase += dt * 3.1;
+      } else if (!e.alertDistraction && e.blindedTimer <= 0 && Math.random() < 0.01) {
+        // Pick new prowling spot across neighboring rooftop & bridge
+        const onBridge = e.id === 2;
+        e.target.set(
+          onBridge ? (Math.random() - 0.5) * 1.4 : (Math.random() - 0.5) * 12,
+          0,
+          onBridge ? -10 - Math.random() * 14 : -21 - Math.random() * 12,
+        );
+      }
+
+      const lookPos = e.alertDistraction ?? playerPos;
+      const yaw = Math.atan2(lookPos.x - e.pos.x, lookPos.z - e.pos.z);
+      e.root.rotation.y = THREE.MathUtils.lerp(e.root.rotation.y, yaw, Math.min(1, Math.abs(dt) * 2.6));
+
+      // Predatory crouching posture + shield face when blinded by flashlight!
+      e.torso.scale.set(1 + Math.sin(e.breathPhase) * 0.05, 1, 1 + Math.sin(e.breathPhase) * 0.07);
+      e.torso.rotation.x = e.blindedTimer > 0 ? 0.36 : moving ? 0.22 : 0.14;
+      const swing = moving ? Math.sin(e.walkPhase) * 0.42 : Math.sin(e.breathPhase * 0.7) * 0.04;
+      e.leftLeg.rotation.x = swing;
+      e.rightLeg.rotation.x = -swing;
+
+      if (e.blindedTimer > 0) {
+        e.rightArm.rotation.x = -1.75;
+        e.leftArm.rotation.x = -1.65;
+        e.head.rotation.z = 0.25;
+      } else {
+        e.leftArm.rotation.x = -swing * 0.8 + 0.18;
+        e.rightArm.rotation.x = swing * 0.8 + 0.18;
+        // Eerie head tilt listening to player voice or thrown noises!
+        e.head.rotation.z = e.alertDistraction ? 0.34 : Math.sin(elapsed * 0.8 + e.id) * 0.18;
+      }
+      e.head.rotation.x = Math.sin(e.breathPhase * 0.7) * 0.08;
+
+      e.pos.x = THREE.MathUtils.clamp(e.pos.x, -8.8, 8.8);
+      e.pos.z = THREE.MathUtils.clamp(e.pos.z, -34.5, -10.0);
+      e.root.position.set(e.pos.x, Math.abs(Math.sin(e.walkPhase)) * (moving ? 0.045 : 0) - (e.blindedTimer > 0 ? 0.14 : 0), e.pos.z);
     }
   };
 
-  const dispose = () => {
-    skinMat.dispose();
-    eyeMat.dispose();
-    group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) obj.geometry.dispose();
-    });
-  };
+  const dispose = () => { skinMat.dispose(); eyeMat.dispose(); };
 
   return {
     group,
     spawnSquad,
     hideAll,
     distractAt,
+    checkFlashlightGlare,
     isAnyVisible: () => entities.some((e) => e.active),
     update,
     dispose,

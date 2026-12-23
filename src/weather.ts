@@ -12,6 +12,7 @@ export interface WeatherHandle {
     timeMode: TimeMode,
     chronoDomes: ChronoDomeState[],
     zones: WalkableZone[],
+    ufoBeam?: { active: boolean; x: number; z: number; radius: number },
   ) => void;
   dispose: () => void;
 }
@@ -135,6 +136,7 @@ export function createWeatherSystem(): WeatherHandle {
     timeMode: TimeMode,
     chronoDomes: ChronoDomeState[],
     zones: WalkableZone[],
+    ufoBeam?: { active: boolean; x: number; z: number; radius: number },
   ) => {
     const dt = Math.min(delta, 0.05);
     const active = mode === 'storm';
@@ -142,7 +144,6 @@ export function createWeatherSystem(): WeatherHandle {
     rippleMesh.visible = active;
     if (!active) return;
 
-    // Slight wind drift toward +X/+Z
     const windX = 1.4;
     const windZ = 0.7;
 
@@ -154,7 +155,15 @@ export function createWeatherSystem(): WeatherHandle {
 
       const scale = getLocalTimeScale(wx, wy, wz, timeMode, chronoDomes);
       if (scale !== 0) {
-        dr.oy -= dr.speed * dt * scale;
+        const inBeam =
+          ufoBeam?.active &&
+          Math.hypot(wx - ufoBeam.x, wz - ufoBeam.z) < ufoBeam.radius;
+        if (inBeam) {
+          // Antigravity under UFO beam: raindrops float upward toward the craft!
+          dr.oy += dr.speed * 0.42 * dt * scale;
+        } else {
+          dr.oy -= dr.speed * dt * scale;
+        }
         dr.ox += windX * dt * scale;
         dr.oz += windZ * dt * scale;
       }

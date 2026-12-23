@@ -77,12 +77,14 @@ async function bootstrap(): Promise<void> {
   const subtitleText = document.getElementById('subtitle-text') as HTMLSpanElement;
   const chatForm = document.getElementById('chat-form') as HTMLFormElement;
   const chatInput = document.getElementById('chat-input') as HTMLInputElement;
+  const vadBtn = document.getElementById('vad-btn') as HTMLButtonElement;
   const micBtn = document.getElementById('mic-btn') as HTMLButtonElement;
 
   let gameMode: GameMode = 'story';
   let activeSub: RadioSubtitle | null = null;
   let desktopJumpVel = 0;
   let desktopGrounded = true;
+  let activeMicChar: CharacterId | null = null;
 
   const showSubtitle = (sub: RadioSubtitle | null) => {
     activeSub = sub;
@@ -143,6 +145,11 @@ async function bootstrap(): Promise<void> {
 
   const hemiLight = new THREE.HemisphereLight('#5e758d', '#2b221c', 1.18);
   scene.add(hemiLight);
+
+  // Distant storm lightning flash (no shadow — cheaply backlights UFO silhouette & wet rooftop!)
+  const lightningLight = new THREE.DirectionalLight('#d8e6f8', 0);
+  lightningLight.position.set(18, 42, -55);
+  scene.add(lightningLight);
 
   const textures = createProceduralTextures(renderer);
   const env = createEnvironment(renderer, textures);
@@ -272,6 +279,7 @@ async function bootstrap(): Promise<void> {
     camera.getWorldDirection(look);
     const pPos = xrRig.isPresenting() ? xrRig.getPlayerPosition() : camera.position;
     const preferred = forcedChar ?? characters.getNearestOrGazed(pPos, look);
+    characters.setStatusTag(preferred, 'thinking');
     const res = await npcBrain.ask({
       preferredCharacter: preferred,
       text: clean,
@@ -283,8 +291,33 @@ async function bootstrap(): Promise<void> {
         player_pos: [Number(pPos.x.toFixed(1)), Number(pPos.y.toFixed(1)), Number(pPos.z.toFixed(1))],
       },
     });
+    characters.setStatusTag(preferred, 'none');
     applyNpcResponse(res);
     return res;
+  };
+
+  const syncVadUi = () => {
+    const enabled = npcBrain.isVadEnabled();
+    vadBtn.setAttribute('aria-pressed', String(enabled));
+    vadBtn.textContent = enabled ? 'АВТО-МІК: ВКЛ' : 'АВТО-МІК';
+  };
+
+  const toggleVad = async () => {
+    audio.unlock();
+    const next = !npcBrain.isVadEnabled();
+    const ok = await npcBrain.setVadEnabled(next);
+    syncVadUi();
+    if (next && ok) {
+      showSubtitle({ speaker: 'МІКРОФОН', text: 'Авто-слухання увімкнено — просто говори, персонажі тебе чують.', ttl: 4.0 });
+    } else if (next && !ok) {
+      showSubtitle({ speaker: 'МІКРОФОН', text: 'Немає доступу до мікрофона — скористайся текстовим чатом нижче.', ttl: 4.0 });
+    } else {
+      if (activeMicChar) {
+        characters.setStatusTag(activeMicChar, 'none');
+        activeMicChar = null;
+      }
+      showSubtitle({ speaker: 'МІКРОФОН', text: 'Авто-слухання вимкнено.', ttl: 2.5 });
+    }
   };
 
   const handlePttStart = async () => {
@@ -294,7 +327,13 @@ async function bootstrap(): Promise<void> {
     if (!ok) {
       micBtn.setAttribute('aria-pressed', 'false');
       showSubtitle({ speaker: 'МІКРОФОН', text: 'Надай доступ до мікрофона або скористайся текстовим чатом нижче.', ttl: 4.0 });
+      return;
     }
+    const look = new THREE.Vector3();
+    camera.getWorldDirection(look);
+    const pPos = xrRig.isPresenting() ? xrRig.getPlayerPosition() : camera.position;
+    activeMicChar = characters.getNearestOrGazed(pPos, look);
+    characters.setStatusTag(activeMicChar, 'listening');
   };
 
   const handlePttStop = async () => {
@@ -303,12 +342,16 @@ async function bootstrap(): Promise<void> {
     const look = new THREE.Vector3();
     camera.getWorldDirection(look);
     const pPos = xrRig.isPresenting() ? xrRig.getPlayerPosition() : camera.position;
-    const res = await npcBrain.stopPushToTalkAndAsk(characters.getNearestOrGazed(pPos, look), {
+    const target = activeMicChar ?? characters.getNearestOrGazed(pPos, look);
+    activeMicChar = null;
+    characters.setStatusTag(target, 'thinking');
+    const res = await npcBrain.stopPushToTalkAndAsk(target, {
       ufo_state: ufo.getState(),
       aliens_visible: aliens.isAnyVisible(),
       time_mode: physics.getTimeMode(),
       weather: weather.getMode(),
     });
+    characters.setStatusTag(target, 'none');
     applyNpcResponse(res);
   };
 
@@ -364,6 +407,7 @@ async function bootstrap(): Promise<void> {
     onSpotCast: () => audio.playUiClick(true),
     onPttStart: () => void handlePttStart(),
     onPttStop: () => void handlePttStop(),
+    onToggleVad: () => void toggleVad(),
     onSessionChange: (presenting) => {
       entryOverlay.hidden = presenting;
       topHud.hidden = presenting;
@@ -401,8 +445,12 @@ async function bootstrap(): Promise<void> {
   };
   const triggerVr = async () => {
     audio.unlock();
-    // Request mic permission BEFORE entering immersive-vr (Quest 3 Browser requirement!)
-    await npcBrain.requestMicrophonePermission();
+    // Request mic permission & enable auto-VAD BEFORE entering immersive-vr (Quest 3 Browser requirement!)
+    const micOk = await npcBrain.setVadEnabled(true);
+    syncVadUi();
+    if (!micOk) {
+      xrStatus.textContent = 'Мікрофон вимкнено — гра запуститься без голосового керування.';
+    }
     const ok = await xrRig.startSession();
     if (!ok) enterScreenMode();
   };
@@ -433,6 +481,7 @@ async function bootstrap(): Promise<void> {
     audioIconOff.toggleAttribute('hidden', !m);
   });
 
+  vadBtn.addEventListener('click', () => void toggleVad());
   micBtn.addEventListener('pointerdown', () => void handlePttStart());
   micBtn.addEventListener('pointerup', () => void handlePttStop());
   micBtn.addEventListener('pointerleave', () => { if (npcBrain.isRecording()) void handlePttStop(); });
@@ -591,13 +640,36 @@ async function bootstrap(): Promise<void> {
 
   let lastMs = performance.now();
   let lastHudMs = 0;
+  let nextLightningTimer = 10 + Math.random() * 8;
+  let lightningFlash = 0;
+  let thunderTimer = -1;
+  let sparkTimer = 1.6;
+  let steamTimer = 0;
   const fwd = new THREE.Vector3();
   const rgt = new THREE.Vector3();
+  const flOrigin = new THREE.Vector3();
+  const flDir = new THREE.Vector3();
 
   renderer.setAnimationLoop((nowMs) => {
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
     lastMs = nowMs;
     elapsed += dt;
+
+    // Real-time auto-listening VAD (no button guessing in Quest 3!)
+    npcBrain.tickVad(
+      dt,
+      () => {
+        micBtn.setAttribute('aria-pressed', 'true');
+        const look = new THREE.Vector3();
+        camera.getWorldDirection(look);
+        const pPos = xrRig.isPresenting() ? xrRig.getPlayerPosition() : camera.position;
+        activeMicChar = characters.getNearestOrGazed(pPos, look);
+        characters.setStatusTag(activeMicChar, 'listening');
+      },
+      () => {
+        void handlePttStop();
+      },
+    );
 
     // Desktop WASD + Jump
     if (!xrRig.isPresenting() && entryOverlay.hidden) {
@@ -643,9 +715,57 @@ async function bootstrap(): Promise<void> {
     const pulse = audio.getUfoPulseLevel();
     const tMode = physics.getTimeMode();
 
+    // Distant storm lightning flashes backlighting UFO + delayed thunder!
+    if (weather.getMode() === 'storm' && tMode === 'running') {
+      nextLightningTimer -= dt;
+      if (nextLightningTimer <= 0) {
+        lightningFlash = 0.28;
+        thunderTimer = 1.7 + Math.random() * 0.8;
+        nextLightningTimer = 13 + Math.random() * 8;
+      }
+      if (thunderTimer >= 0) {
+        thunderTimer -= dt;
+        if (thunderTimer < 0) audio.playThunder();
+      }
+    }
+    if (lightningFlash > 0) {
+      lightningFlash = Math.max(0, lightningFlash - dt);
+      const pulseCurve = lightningFlash > 0.16 && lightningFlash < 0.21 ? 0.35 : 1.0;
+      lightningLight.intensity = 6.8 * (lightningFlash / 0.28) * pulseCurve;
+    } else {
+      lightningLight.intensity = 0;
+    }
+
+    // Damaged electrical box sparks & HVAC vent steam
+    if (tMode === 'running') {
+      sparkTimer -= dt;
+      if (sparkTimer <= 0) {
+        fx.emitSparks(env.electricalBoxPos, 8);
+        audio.playSparkCrackle();
+        sparkTimer = 2.4 + Math.random() * 2.8;
+      }
+      steamTimer -= dt;
+      if (steamTimer <= 0) {
+        fx.emitSteam(env.ventSteamPos);
+        steamTimer = 0.26;
+      }
+    }
+
     ufo.update(elapsed, dt, tMode, playerPos, pulse);
     const scanInfo = ufo.getScanInfo();
     const scanProx = scanInfo.active ? THREE.MathUtils.clamp(1 - scanInfo.target.distanceTo(playerPos) / 14, 0, 1) : 0;
+    const ufoBeam = { active: scanInfo.active, x: scanInfo.target.x, z: scanInfo.target.z, radius: 6.5 };
+
+    // Flashlight glare reaction on aliens
+    if (tMode === 'running') {
+      for (const p of physics.props) {
+        if (p.kind === 'flashlight' && p.gadgetActive && !p.broken) {
+          p.mesh.getWorldPosition(flOrigin);
+          flDir.set(0, 1, 0).applyQuaternion(p.mesh.quaternion).normalize();
+          aliens.checkFlashlightGlare(flOrigin, flDir);
+        }
+      }
+    }
 
     chrono.update(elapsed, dt);
     const domes = chrono.getDomes();
@@ -657,11 +777,11 @@ async function bootstrap(): Promise<void> {
     }
 
     env.update(elapsed, dt, tMode, pulse);
-    weather.update(dt, playerPos, tMode, domes, env.walkableZones);
+    weather.update(dt, playerPos, tMode, domes, env.walkableZones, ufoBeam);
     aliens.update(elapsed, dt, tMode, playerPos, domes);
-    cloth.update(elapsed, dt, tMode, scanInfo.downwashStrength, domes, env.sampleGroundHeight);
+    cloth.update(elapsed, dt, tMode, scanInfo.downwashStrength, domes, env.sampleGroundHeight, ufoBeam);
     fx.update(dt, tMode, domes);
-    physics.update(dt, elapsed, domes);
+    physics.update(dt, elapsed, domes, ufoBeam);
 
     const waterEmitters = physics.getWaterEmitters();
     if (waterEmitters.length > 0 && tMode === 'running') {
@@ -679,7 +799,14 @@ async function bootstrap(): Promise<void> {
       xrRig.isPresenting(), ht.leftPos, ht.leftQuat, ht.rightPos, ht.rightQuat, ht.leftFingers, ht.rightFingers,
     );
 
-    watch.updateDisplay(physics.getRemainingTime(), physics.getTimeLimit(), tMode, xrRig.getSpotMode());
+    watch.updateDisplay(
+      physics.getRemainingTime(),
+      physics.getTimeLimit(),
+      tMode,
+      xrRig.getSpotMode(),
+      npcBrain.getMicLevel(),
+      npcBrain.getStatus(),
+    );
 
     if (nowMs - lastHudMs > 80) {
       lastHudMs = nowMs;

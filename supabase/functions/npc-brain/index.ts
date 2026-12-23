@@ -28,17 +28,20 @@ const VALID_ACTIONS = [
 
 const SYSTEM_PROMPTS: Record<CharacterId, string> = {
   zhenya:
-    "Ти — Женя, близька напарниця гравця на нічному даху під час появи НЛО. Вірна, жива, з теплим гумором і легкою іронією. Завжди на боці гравця, допомагаєш із технікою, смієшся з експериментів із часом, дотепно ставиш Віктора на місце, щиро хвилюєшся за гравця в небезпеці. Відповідай ВИКЛЮЧНО живою, природною українською мовою (1–2 коротких речення).",
+    "Ти — Женя, близька напарниця гравця на нічному даху під час появи НЛО. Ти жива, тепла, з легким гумором, іронією і щирою турботою. Завжди на боці гравця, допомагаєш із технікою та предметами, смієшся з експериментів із часом, влучно ставиш Віктора на місце. Говори природно, живо, як справжня людина у стресовій ситуації (1–2 коротких речення, ТІЛЬКИ українською мовою).",
   viktor:
-    "Ти — Віктор, колишній старший партнер і власник обладнання. Владний, розважливий, буркотливий і самовпевнений. Навіть під величезним НЛО переживаєш за «свою апаратуру», сперечаєшся з гравцем і не одразу виконуєш команди, поки не налякає промінь НЛО або не переконають. Відповідай ВИКЛЮЧНО живою, природною українською мовою (1–2 коротких речення).",
+    "Ти — Віктор, колишній старший партнер і власник дорогого обладнання. Владний, буркотливий, розважливий, самовпевнений. Навіть під НЛО переживаєш за «свою апаратуру», сперечаєшся з гравцем і можеш відмовитись, поки тебе не переконаєш або не накриє промінь. Говори коротко, твердо, іноді саркастично (1–2 речення, ТІЛЬКИ українською мовою).",
   yaroslav:
-    "Ти — Ярослав, колишній водій і технік, практичний і приземлений. Постійно переживаєш за свою сіру машину з панорамним дахом внизу (боїшся, щоб промінь НЛО її не зачепив). Вагаєшся між гравцем і Віктором, але охоче носиш речі, світиш ліхтариком і йдеш на розвідку. Відповідай ВИКЛЮЧНО живою, природною українською мовою (1–2 коротких речення).",
+    "Ти — Ярослав, колишній водій і технік, практичний і приземлений. Постійно переживаєш за свою сіру машину з панорамним дахом внизу (боїшся, щоб промінь НЛО чи уламки її не зачепили). Охоче допомагаєш, світиш ліхтариком, носиш речі й ідеш на розвідку. Говори жваво й по-простому (1–2 речення, ТІЛЬКИ українською мовою).",
 };
 
-function detectTargetCharacter(
-  text: string,
-  preferred: CharacterId,
-): CharacterId {
+const TTS_VOICE_MAP: Record<CharacterId, { voice: string; style: string }> = {
+  zhenya: { voice: "Sulafat", style: "warm, lively, expressive Ukrainian woman with slight irony" },
+  viktor: { voice: "Algenib", style: "deep, authoritative, slightly grumpy older Ukrainian man" },
+  yaroslav: { voice: "Puck", style: "practical, lively, slightly anxious young Ukrainian man" },
+};
+
+function detectTargetCharacter(text: string, preferred: CharacterId): CharacterId {
   const lower = text.toLowerCase();
   if (/(женя|женю|жене|євгені)/.test(lower)) return "zhenya";
   if (/(віктор|виктор|вітя|витя|бос)/.test(lower)) return "viktor";
@@ -46,17 +49,95 @@ function detectTargetCharacter(
   return preferred;
 }
 
-function localFallbackReply(
-  charId: CharacterId,
-  userText: string,
-): { reply: string; emotion: string; action: string; target_object: string | null; fallback_clip: string } {
-  const t = userText.toLowerCase();
+/** Wrap raw 16-bit mono PCM bytes into a valid RIFF WAV base64 payload if a model returns raw audio/L16. */
+function wrapPcm16ToWavBase64(pcmBase64: string, sampleRate = 24000): string {
+  const raw = atob(pcmBase64);
+  const dataLen = raw.length;
+  // Already has RIFF header
+  if (dataLen > 12 && raw.slice(0, 4) === "RIFF") return pcmBase64;
+  const buf = new ArrayBuffer(44 + dataLen);
+  const view = new DataView(buf);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataLen, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataLen, true);
+  const out = new Uint8Array(buf);
+  for (let i = 0; i < dataLen; i++) out[44 + i] = raw.charCodeAt(i);
+  let bin = "";
+  for (let i = 0; i < out.length; i += 0x8000) {
+    bin += String.fromCharCode(...out.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
 
-  if (/(будк|сховай|пряч|укрит|даx|дах)/.test(t)) {
+async function synthesizeGeminiTts(
+  apiKey: string,
+  charId: CharacterId,
+  text: string,
+): Promise<{ audio_base64: string; audio_mime: string } | null> {
+  const cfg = TTS_VOICE_MAP[charId];
+  try {
+    // Primary GA endpoint: Gemini 3.8 Flash TTS via Interactions API (returns RIFF WAV directly)
+    const ttsRes = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+      method: "POST",
+      headers: {
+        "x-goog-api-key": apiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "gemini-3.8-flash-tts",
+        input: [{
+          type: "user_input",
+          content: [{
+            type: "text",
+            text,
+            annotations: [{ type: "speech_metadata", style: cfg.style }],
+          }],
+        }],
+        response_format: { type: "audio" },
+        generation_config: { speech_config: [{ voice: cfg.voice }] },
+      }),
+    });
+    if (ttsRes.ok) {
+      const json = await ttsRes.json();
+      const steps = Array.isArray(json?.steps) ? json.steps : [];
+      for (let i = steps.length - 1; i >= 0; i--) {
+        const s = steps[i];
+        if (s?.type === "model_output" && Array.isArray(s.content)) {
+          for (let j = s.content.length - 1; j >= 0; j--) {
+            const c = s.content[j];
+            if (c?.type === "audio" && typeof c.data === "string" && c.data.length > 0) {
+              return { audio_base64: wrapPcm16ToWavBase64(c.data, 24000), audio_mime: "audio/wav" };
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Graceful fallback below
+  }
+  return null;
+}
+
+function localFallbackReply(charId: CharacterId, userText: string) {
+  const t = userText.toLowerCase();
+  if (/(будк|сховай|пряч|укрит|дах)/.test(t)) {
     return charId === "zhenya"
       ? { reply: "Біжу в будку! Давай за мною, поки промінь не накрив!", emotion: "scared", action: "hide_in_booth", target_object: null, fallback_clip: "hide" }
       : charId === "viktor"
-      ? { reply: "Гаразд, в будці безпечніше за апаратуру. Тримаймося там!", emotion: "angry", action: "hide_in_booth", target_object: null, fallback_clip: "hide" }
+      ? { reply: "Гаразд, у будці безпечніше за апаратуру. Тримаймося там!", emotion: "angry", action: "hide_in_booth", target_object: null, fallback_clip: "hide" }
       : { reply: "Вже біжу! Тільки б машина внизу була ціла...", emotion: "scared", action: "hide_in_booth", target_object: null, fallback_clip: "car_worry" };
   }
   if (/(ліхтар|фонар|світ|свет)/.test(t)) {
@@ -77,7 +158,7 @@ function localFallbackReply(
   }
   if (/(майданч|площад|вертоль|гелікопт|маяк|передатч)/.test(t)) {
     return {
-      reply: charId === "yaroslav" ? "Гляну на вертолётний майданчик... але ти за мною!" : charId === "zhenya" ? "Ходімо до передавача, я поруч!" : "На відкритому даху? Без мене.",
+      reply: charId === "yaroslav" ? "Гляну на вертолітний майданчик... але ти за мною!" : charId === "zhenya" ? "Ходімо до передавача, я поруч!" : "На відкритому даху? Без мене.",
       emotion: charId === "viktor" ? "angry" : "scared",
       action: charId === "viktor" ? "refuse" : "go_to_helipad",
       target_object: null,
@@ -116,7 +197,6 @@ function localFallbackReply(
       fallback_clip: charId === "viktor" ? "follow_ok" : charId === "yaroslav" ? "bring_item" : "agree_help",
     };
   }
-
   return charId === "zhenya"
     ? { reply: "Я тебе чую! Скажи прямо, що робимо — я на твоєму боці.", emotion: "warm", action: "follow_player", target_object: null, fallback_clip: "greet" }
     : charId === "viktor"
@@ -125,30 +205,24 @@ function localFallbackReply(
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: CORS_HEADERS });
-  }
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
   if (req.method !== "POST") {
     return new Response(JSON.stringify({ error: "Method not allowed" }), {
       status: 405,
       headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
     });
   }
-
   try {
     const body = await req.json();
     const sessionId = typeof body.session_id === "string" && body.session_id.length > 0 && body.session_id.length < 120
       ? body.session_id
       : "default-session";
     const userText = typeof body.text === "string" ? body.text.trim().slice(0, 600) : "";
-    const audioBase64 = typeof body.audio_base64 === "string" && body.audio_base64.length < 3_000_000 ? body.audio_base64 : null;
+    const audioBase64 = typeof body.audio_base64 === "string" && body.audio_base64.length < 4_000_000 ? body.audio_base64 : null;
     const audioMime = typeof body.audio_mime === "string" ? body.audio_mime : "audio/webm";
     const preferred: CharacterId =
-      body.preferred_character === "viktor" || body.preferred_character === "yaroslav"
-        ? body.preferred_character
-        : "zhenya";
+      body.preferred_character === "viktor" || body.preferred_character === "yaroslav" ? body.preferred_character : "zhenya";
     const worldContext = typeof body.world_context === "object" && body.world_context !== null ? body.world_context : {};
-
     const targetChar = detectTargetCharacter(userText, preferred);
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
@@ -163,7 +237,7 @@ Deno.serve(async (req: Request) => {
         .eq("session_id", sessionId)
         .eq("character_id", targetChar)
         .order("created_at", { ascending: false })
-        .limit(8);
+        .limit(10);
       if (rows && rows.length > 0) {
         historyText = rows
           .reverse()
@@ -181,6 +255,7 @@ Deno.serve(async (req: Request) => {
       fallback_clip: string;
       target_character: CharacterId;
       mode: "gemini" | "local_fallback";
+      heard_text?: string;
     };
 
     if (geminiKey && (userText.length > 0 || audioBase64)) {
@@ -191,40 +266,32 @@ Deno.serve(async (req: Request) => {
 Попередній діалог:
 ${historyText || "(початок розмови)"}
 
-Допустимі значення action: ${VALID_ACTIONS.join(", ")}.
-Допустимі значення emotion: neutral, warm, happy, scared, angry, surprised, suspicious.
+Допустимі action: ${VALID_ACTIONS.join(", ")}.
+Допустимі emotion: neutral, warm, happy, scared, angry, surprised, suspicious.
 Допустимі fallback_clip: greet, ufo_appear, ufo_scan, hide, freeze_laugh, rewind_wow, dodge, water_splash, glass_break, flare, argue_viktor, agree_help, equipment, refuse, argue_player, follow_ok, car_worry, flashlight, bring_item, scout.
 
 Поверни ВИКЛЮЧНО валідний JSON:
-{"target_character":"zhenya|viktor|yaroslav","reply":"українською мовою","emotion":"...","action":"...","target_object":"string|null","fallback_clip":"..."}
+{"target_character":"zhenya|viktor|yaroslav","heard_text":"що сказав гравець","reply":"жива відповідь українською","emotion":"...","action":"...","target_object":"string|null","fallback_clip":"..."}
 
-Репліка гравця (може бути українською, російською або суржиком — але твоя відповідь ЗАВЖДИ природною українською!): ${userText || "(аудіозапис нижче)"}`,
+Репліка гравця (розумій українську, російську й суржик, але відповідай ЗАВЖДИ природною українською!): ${userText || "(розпізнай голос із аудіо нижче)"}`,
         },
       ];
+      if (audioBase64) parts.push({ inlineData: { mimeType: audioMime, data: audioBase64 } });
 
-      if (audioBase64) {
-        parts.push({ inlineData: { mimeType: audioMime, data: audioBase64 } });
-      }
-
+      // Use current Gemini 3.5 Flash-Lite replacement model (with clean fallback if needed)
       const gemRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${geminiKey}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: [{ role: "user", parts }],
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: 0.72,
-              maxOutputTokens: 280,
-            },
+            generationConfig: { responseMimeType: "application/json", temperature: 0.78, maxOutputTokens: 320 },
           }),
         },
       );
-
       if (!gemRes.ok) {
-        const fb = localFallbackReply(targetChar, userText);
-        result = { ...fb, target_character: targetChar, mode: "local_fallback" };
+        result = { ...localFallbackReply(targetChar, userText), target_character: targetChar, mode: "local_fallback" };
       } else {
         const gemJson = await gemRes.json();
         const rawText = gemJson?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
@@ -237,6 +304,7 @@ ${historyText || "(початок розмови)"}
           const safeAction = (VALID_ACTIONS as readonly string[]).includes(parsed.action) ? parsed.action : "idle";
           result = {
             target_character: resolvedChar,
+            heard_text: typeof parsed.heard_text === "string" ? parsed.heard_text : userText,
             reply: typeof parsed.reply === "string" && parsed.reply.trim() ? parsed.reply.trim() : localFallbackReply(resolvedChar, userText).reply,
             emotion: typeof parsed.emotion === "string" ? parsed.emotion : "neutral",
             action: safeAction,
@@ -245,32 +313,23 @@ ${historyText || "(початок розмови)"}
             mode: "gemini",
           };
         } catch {
-          const fb = localFallbackReply(targetChar, userText);
-          result = { ...fb, target_character: targetChar, mode: "local_fallback" };
+          result = { ...localFallbackReply(targetChar, userText), target_character: targetChar, mode: "local_fallback" };
         }
       }
     } else {
-      const fb = localFallbackReply(targetChar, userText);
-      result = { ...fb, target_character: targetChar, mode: "local_fallback" };
+      result = { ...localFallbackReply(targetChar, userText), target_character: targetChar, mode: "local_fallback" };
     }
 
-    // Persist turn in npc_memory
+    // Dynamic live Ukrainian voice synthesis via Gemini 3.8 Flash TTS (when GEMINI_API_KEY is configured!)
+    let ttsAudio: { audio_base64: string; audio_mime: string } | null = null;
+    if (geminiKey && result.mode === "gemini" && result.reply) {
+      ttsAudio = await synthesizeGeminiTts(geminiKey, result.target_character, result.reply);
+    }
+
     if (db) {
       await db.from("npc_memory").insert([
-        {
-          session_id: sessionId,
-          character_id: result.target_character,
-          role: "player",
-          content: userText || "[Голосове повідомлення]",
-        },
-        {
-          session_id: sessionId,
-          character_id: result.target_character,
-          role: "npc",
-          content: result.reply,
-          emotion: result.emotion,
-          action: result.action,
-        },
+        { session_id: sessionId, character_id: result.target_character, role: "player", content: result.heard_text || userText || "[Голосове повідомлення]" },
+        { session_id: sessionId, character_id: result.target_character, role: "npc", content: result.reply, emotion: result.emotion, action: result.action },
       ]);
     }
 
@@ -278,21 +337,16 @@ ${historyText || "(початок розмови)"}
       JSON.stringify({
         ok: true,
         ...result,
-        audio_base64: null,
+        audio_base64: ttsAudio?.audio_base64 ?? null,
+        audio_mime: ttsAudio?.audio_mime ?? null,
         needs_gemini_key: !geminiKey,
       }),
-      {
-        status: 200,
-        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-      },
+      { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } },
     );
   } catch (err) {
     return new Response(
       JSON.stringify({ ok: false, error: err instanceof Error ? err.message : "Server error" }),
-      {
-        status: 500,
-        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-      },
+      { status: 500, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } },
     );
   }
 });
