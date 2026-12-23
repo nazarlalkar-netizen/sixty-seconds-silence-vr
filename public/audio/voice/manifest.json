@@ -127,6 +127,50 @@
     "banter_zhenya": {
       "url": "./audio/voice/zhenya/banter_zhenya.mp3",
       "text": "Ой, Вікторе, звісно… головне не забудь вписати, як ти сам за ящик ховався."
+    },
+    "idle_chat_v1": {
+      "url": "./audio/voice/zhenya/idle_chat_v1.mp3",
+      "text": "Чесно кажучи, я планувала провести вечір під ковдрою з чаєм, а не на мокрому даху."
+    },
+    "idle_chat_v2": {
+      "url": "./audio/voice/zhenya/idle_chat_v2.mp3",
+      "text": "Ти помітив, як тихо в місті? Навіть машин унизу не чути."
+    },
+    "idle_chat_v3": {
+      "url": "./audio/voice/zhenya/idle_chat_v3.mp3",
+      "text": "Гей, якщо ми переживемо цю ніч, кава за твій рахунок. Без відмазок!"
+    },
+    "rain_chat_v1": {
+      "url": "./audio/voice/zhenya/rain_chat_v1.mp3",
+      "text": "Холодний дощ за комір затікає… Вікторе, міг би хоч намет замовити."
+    },
+    "rain_chat_v2": {
+      "url": "./audio/voice/zhenya/rain_chat_v2.mp3",
+      "text": "Калюжі вже по щиколотку. Наче на підводному човні стоїмо."
+    },
+    "roof_breach_v2": {
+      "url": "./audio/voice/zhenya/roof_breach_v2.mp3",
+      "text": "Тс-с… рухається! Присідай за ящик, швидко!"
+    },
+    "roof_breach_v3": {
+      "url": "./audio/voice/zhenya/roof_breach_v3.mp3",
+      "text": "Дивись на перехід! Один із них уже там!"
+    },
+    "beam_panic_v2": {
+      "url": "./audio/voice/zhenya/beam_panic_v2.mp3",
+      "text": "Мене тягне вгору! Тримай мене, не відпускай!"
+    },
+    "car_worry_v1": {
+      "url": "./audio/voice/zhenya/car_worry_v1.mp3",
+      "text": "Ярославе, та заспокойся ти зі своєю панорамою — головне, що ми цілі."
+    },
+    "banter_zhenya_v2": {
+      "url": "./audio/voice/zhenya/banter_zhenya_v2.mp3",
+      "text": "Ой, Вікторе, ти навіть під НЛО встигаєш бухгалтерію вести."
+    },
+    "greet_v2": {
+      "url": "./audio/voice/zhenya/greet_v2.mp3",
+      "text": "На місці! Що скажеш — куди дивимось?"
     }
   },
   "viktor": {
@@ -245,6 +289,50 @@
     "banter_viktor": {
       "url": "./audio/voice/viktor/banter_viktor.mp3",
       "text": "Якщо ми звідси вийдемо, перший звіт я пишу особисто — без ваших жартів."
+    },
+    "idle_chat_v1": {
+      "url": "./audio/voice/viktor/idle_chat_v1.mp3",
+      "text": "Хтось взагалі перевіряв прогноз погоди? У мене половина кабелів мокрі."
+    },
+    "idle_chat_v2": {
+      "url": "./audio/voice/viktor/idle_chat_v2.mp3",
+      "text": "Не стійте без діла. Дивіться на периметр, а не в телефони."
+    },
+    "idle_chat_v3": {
+      "url": "./audio/voice/viktor/idle_chat_v3.mp3",
+      "text": "Ярославе, відійди від щитка, поки нас усіх не труснуло струмом."
+    },
+    "rain_chat_v1": {
+      "url": "./audio/voice/viktor/rain_chat_v1.mp3",
+      "text": "Злива не привід втрачати голову. Техніку накрили брезентом — і вже добре."
+    },
+    "equipment_v2": {
+      "url": "./audio/voice/viktor/equipment_v2.mp3",
+      "text": "Кожен датчик тут коштує як ваша річна зарплата. Дивіться під ноги!"
+    },
+    "equipment_v3": {
+      "url": "./audio/voice/viktor/equipment_v3.mp3",
+      "text": "Знову хтось кидає ящики! Вам це залізяччя не безкоштовне!"
+    },
+    "roof_breach_v2": {
+      "url": "./audio/voice/viktor/roof_breach_v2.mp3",
+      "text": "Стоп… вимкніть ліхтарі! Не привертайте увагу!"
+    },
+    "roof_breach_v3": {
+      "url": "./audio/voice/viktor/roof_breach_v3.mp3",
+      "text": "У будку! Це не жарти — воно йде сюди!"
+    },
+    "beam_panic_v2": {
+      "url": "./audio/voice/viktor/beam_panic_v2.mp3",
+      "text": "Чорт… ноги відриваються! Подайте руку, негайно!"
+    },
+    "banter_viktor_v2": {
+      "url": "./audio/voice/viktor/banter_viktor_v2.mp3",
+      "text": "Коли це скінчиться, половина з вас отримає премію. Можливо."
+    },
+    "greet_v2": {
+      "url": "./audio/voice/viktor/greet_v2.mp3",
+      "text": "Слухаю. Кажи коротко й по суті."
     }
   },
   "yaroslav": {
@@ -363,6 +451,50 @@
     "help_up": {
       "url": "./audio/voice/yaroslav/help_up.mp3",
       "text": "Ей, вставай, брате! Я поруч, не кину!"
+    },
+    "idle_chat_v1": {
+      "url": "./audio/voice/yaroslav/idle_chat_v1.mp3",
+      "text": "Та нормальна нічка була, поки небо не почало гудіти…"
+    },
+    "idle_chat_v2": {
+      "url": "./audio/voice/yaroslav/idle_chat_v2.mp3",
+      "text": "Народ, а хто-небудь взагалі бачив, куди я поклав ключі від машини?"
+    },
+    "idle_chat_v3": {
+      "url": "./audio/voice/yaroslav/idle_chat_v3.mp3",
+      "text": "Стоїмо на даху під дощем, наче в якомусь дешевому кіно."
+    },
+    "rain_chat_v1": {
+      "url": "./audio/voice/yaroslav/rain_chat_v1.mp3",
+      "text": "Ще п’ять хвилин такої зливи — і я буду плавати прямо в кросівках."
+    },
+    "rain_chat_v2": {
+      "url": "./audio/voice/yaroslav/rain_chat_v2.mp3",
+      "text": "А може, під навіс підемо? Бо мої куртки таке не витримують."
+    },
+    "car_worry_v2": {
+      "url": "./audio/voice/yaroslav/car_worry_v2.mp3",
+      "text": "Гляньте, знову промінь біля стоянки! Тільки не на капот, будь ласка!"
+    },
+    "car_worry_v3": {
+      "url": "./audio/voice/yaroslav/car_worry_v3.mp3",
+      "text": "Якщо панорамний дах лопне — я особисто ту тарілку розберу на болти."
+    },
+    "roof_breach_v2": {
+      "url": "./audio/voice/yaroslav/roof_breach_v2.mp3",
+      "text": "Йой, тихо… чуєш кроки? Воно прямо за парапетом!"
+    },
+    "roof_breach_v3": {
+      "url": "./audio/voice/yaroslav/roof_breach_v3.mp3",
+      "text": "Блін, воно таке худе й високе… аж мороз по шкірі!"
+    },
+    "beam_panic_v2": {
+      "url": "./audio/voice/yaroslav/beam_panic_v2.mp3",
+      "text": "Мамо! Опусти мене назад, я ж висоти боюся!"
+    },
+    "greet_v2": {
+      "url": "./audio/voice/yaroslav/greet_v2.mp3",
+      "text": "Ало, на зв’язку! Чим допомогти — принести щось?"
     }
   }
 }

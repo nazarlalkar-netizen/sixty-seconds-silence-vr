@@ -145,6 +145,10 @@ body { position: fixed; inset: 0; overflow: hidden; user-select: none; }
 .hud-btn-mic[aria-pressed='true'] { border-color: #df6960; background: rgba(223, 105, 96, 0.35); color: #fff; }
 .hud-btn-vad[aria-pressed='true'] { border-color: #7ae3a8; background: rgba(72, 180, 122, 0.28); color: #e2fff0; }
 
+.objective-pill:empty {
+  display: none;
+}
+
 .objective-pill {
   position: fixed;
   top: calc(4.2rem + env(safe-area-inset-top, 0px));

@@ -232,7 +232,8 @@ Deno.serve(async (req: Request) => {
       : "default-session";
     const userText = typeof body.text === "string" ? body.text.trim().slice(0, 600) : "";
     const audioBase64 = typeof body.audio_base64 === "string" && body.audio_base64.length < 4_000_000 ? body.audio_base64 : null;
-    const audioMime = typeof body.audio_mime === "string" ? body.audio_mime : "audio/webm";
+    const rawMime = typeof body.audio_mime === "string" ? body.audio_mime : "audio/webm";
+    const audioMime = rawMime.split(";")[0].trim() || "audio/webm";
     const preferred: CharacterId =
       body.preferred_character === "viktor" || body.preferred_character === "yaroslav" ? body.preferred_character : "zhenya";
     const worldContext = typeof body.world_context === "object" && body.world_context !== null ? body.world_context as Record<string, unknown> : {};

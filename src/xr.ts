@@ -4,7 +4,7 @@ import type { EnvironmentHandle } from './environment';
 import type { HoloAction, HoloPanelHandle } from './holopanel';
 import type { PhysicsProp, PhysicsWorldHandle } from './physics';
 import type { FingerInputs } from './playerAvatar';
-import { DIFFICULTIES } from './types';
+import { DIFFICULTIES, type PostureMode } from './types';
 
 interface HapticActuatorLike {
   pulse: (intensity: number, durationMs: number) => Promise<boolean> | void;
@@ -31,6 +31,8 @@ interface HandRig {
   fingers: FingerInputs;
   inputSource: XRInputSource | null;
   grabbedProp: PhysicsProp | null;
+  gravTarget: PhysicsProp | null;
+  gravHold: boolean;
   grabbedCloth: boolean;
   grabOffsetLocal: THREE.Vector3;
   grabQuatOffset: THREE.Quaternion;
@@ -38,6 +40,7 @@ interface HandRig {
   prevBtn4: boolean;
   prevBtn5: boolean;
   prevThumbClick: boolean;
+  prevLeftTrigPtt: boolean;
   prevHoloPoke: boolean;
 }
 
@@ -47,6 +50,9 @@ export interface XrRigHandle {
   getLookDirection: () => THREE.Vector3;
   isCrouching: () => boolean;
   isSprinting: () => boolean;
+  getPosture: () => PostureMode;
+  setPosture: (mode: PostureMode) => void;
+  recenterView: () => void;
   toggleCrouch: () => void;
   setSprinting: (s: boolean) => void;
   getHandTransforms: () => {
@@ -82,17 +88,16 @@ const _p1 = new THREE.Vector3();
 const _midPos = new THREE.Vector3();
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
+const _toHead = new THREE.Vector3();
 const _playerPos = new THREE.Vector3();
 const _lookDir = new THREE.Vector3();
 const _zeroVec = new THREE.Vector3();
 
 /**
- * Clean, zero-GC Meta Quest 3 rig with zero time-manipulation buttons:
- * - Grip/Trigger: grab, throw, squeeze soft items, toggle gadgets, push NPCs
- * - Left Stick: walk | Left Stick Click: Sprint toggle
- * - Right Stick: snap turn
- * - Right A: Jump | Right B: Crouch (stealth behind crates/parapets!)
- * - Left X: Quick Menu | Left Y: Mic Auto-VAD toggle
+ * Meta Quest 3 rig featuring:
+ * - Half-Life: Alyx / Boneworks palm snap grab (0.42m) + wrist-flick Gravity Gloves (NO laser dragging!)
+ * - Standing / Sitting / Lying posture offsets + Recenter View so eyes stay at natural ~1.65m height
+ * - Reliable manual Push-to-Talk: HOLD Left Y or Left Trigger (when hand is empty) to talk!
  */
 export function createXrRig(
   renderer: THREE.WebGLRenderer,
@@ -106,7 +111,9 @@ export function createXrRig(
     onHoloAction: (action: HoloAction) => void;
     onBeaconPressed: () => void;
     onToggleMenu: () => void;
-    onToggleMic: () => void;
+    onPttStart: () => void;
+    onPttStop: () => void;
+    onPostureChange?: (mode: PostureMode) => void;
     onSessionChange: (presenting: boolean) => void;
     onError: (msg: string) => void;
   },
@@ -126,6 +133,41 @@ export function createXrRig(
   let crouching = false;
   let sprinting = false;
   let crouchOffset = 0;
+  let posture: PostureMode = 'standing';
+  let postureOffsetY = 0;
+  let pttActiveHand: 'y' | 'trigger' | null = null;
+
+  // Subtle gravity-glove target ring (replaces ugly long laser dragging line!)
+  const gravRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.06, 0.085, 16),
+    new THREE.MeshBasicMaterial({ color: '#9dc4de', transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthTest: false }),
+  );
+  gravRing.visible = false;
+  playerRig.parent?.add(gravRing);
+
+  const recenterView = () => {
+    const localCamY = camera.position.y;
+    const base = posture === 'lying' ? 1.65 : posture === 'sitting' ? 1.62 : 1.65;
+    if (localCamY > 0.05 && localCamY < 2.2) {
+      postureOffsetY = THREE.MathUtils.clamp(base - localCamY, -0.3, 1.35);
+    } else {
+      postureOffsetY = posture === 'lying' ? 0.95 : posture === 'sitting' ? 0.52 : 0;
+    }
+    pulseHand('both', 0.3, 40);
+  };
+
+  const setPosture = (mode: PostureMode) => {
+    posture = mode;
+    if (mode === 'lying') {
+      postureOffsetY = renderer.xr.isPresenting ? Math.max(0.75, 1.65 - camera.position.y) : 0;
+    } else if (mode === 'sitting') {
+      postureOffsetY = renderer.xr.isPresenting ? Math.max(0.35, 1.62 - camera.position.y) : 0;
+    } else {
+      postureOffsetY = 0;
+    }
+    callbacks.onPostureChange?.(mode);
+    pulseHand('both', 0.25, 35);
+  };
 
   const triggerJump = () => {
     if (grounded) {
@@ -147,8 +189,9 @@ export function createXrRig(
   const rigs: HandRig[] = [0, 1].map((index) => {
     const controller = renderer.xr.getController(index);
     const grip = renderer.xr.getControllerGrip(index);
-    const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -2.8)]);
-    const rayLine = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: '#9dc4de', transparent: true, opacity: 0.36 }));
+    // Faint short UI pointer ray shown ONLY when quick menu is visible!
+    const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1.8)]);
+    const rayLine = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: '#9dc4de', transparent: true, opacity: 0.3 }));
     rayLine.visible = false;
     controller.add(rayLine);
     playerRig.add(controller, grip);
@@ -156,16 +199,15 @@ export function createXrRig(
     const rig: HandRig = {
       index, handedness: 'none', controller, grip, rayLine,
       worldPos: new THREE.Vector3(), worldQuat: new THREE.Quaternion(), vel: new THREE.Vector3(),
-      fingers: defaultFingers(), inputSource: null, grabbedProp: null, grabbedCloth: false,
-      grabOffsetLocal: new THREE.Vector3(), grabQuatOffset: new THREE.Quaternion(),
-      samples: [], prevBtn4: false, prevBtn5: false, prevThumbClick: false, prevHoloPoke: false,
+      fingers: defaultFingers(), inputSource: null, grabbedProp: null, gravTarget: null, gravHold: false,
+      grabbedCloth: false, grabOffsetLocal: new THREE.Vector3(), grabQuatOffset: new THREE.Quaternion(),
+      samples: [], prevBtn4: false, prevBtn5: false, prevThumbClick: false, prevLeftTrigPtt: false, prevHoloPoke: false,
     };
 
     controller.addEventListener('connected', (evt) => {
       const src = evt.data as XRInputSource;
       rig.inputSource = src;
       rig.handedness = src.handedness;
-      rig.rayLine.visible = true;
       if (src.handedness === 'left' || (index === 0 && !wristGroup.parent)) grip.add(wristGroup);
     });
 
@@ -173,12 +215,41 @@ export function createXrRig(
       rig.inputSource = null;
       rig.handedness = 'none';
       rig.rayLine.visible = false;
+      rig.gravTarget = null;
+      rig.gravHold = false;
       if (rig.grabbedProp) {
         const other = rigs.find((r) => r.index !== index);
         if (!other || other.grabbedProp !== rig.grabbedProp) physics.releaseProp(rig.grabbedProp, _zeroVec);
         rig.grabbedProp = null;
       }
     });
+
+    const snapIntoPalm = (candidate: PhysicsProp, isSecondHand = false) => {
+      rig.grabbedProp = candidate;
+      rig.gravTarget = null;
+      rig.gravHold = false;
+      rig.samples.length = 0;
+      if (isSecondHand) {
+        rig.grip.getWorldQuaternion(_tempQuat).invert();
+        rig.grabOffsetLocal.copy(candidate.mesh.position).sub(rig.worldPos).applyQuaternion(_tempQuat);
+        rig.grabQuatOffset.copy(_tempQuat).multiply(candidate.mesh.quaternion);
+      } else {
+        // Alyx-style clean snap directly into palm! (Zero 3m beam floating!)
+        rig.grabOffsetLocal.set(0, -0.01, -0.05);
+        rig.grabQuatOffset.identity();
+        if (candidate.kind === 'flashlight' || candidate.kind === 'flare') {
+          rig.grabQuatOffset.setFromEuler(new THREE.Euler(-Math.PI * 0.42, 0, 0));
+        } else if (candidate.kind === 'extinguisher') {
+          rig.grabOffsetLocal.set(0, -0.14, -0.06);
+          rig.grabQuatOffset.identity();
+        } else if (candidate.kind === 'battery') {
+          rig.grabOffsetLocal.set(0, -0.22, -0.04);
+          rig.grabQuatOffset.identity();
+        }
+      }
+      physics.grabProp(candidate, `vr_${index}`);
+      pulseRig(rig, physics.isHeavyProp(candidate) ? 0.65 : 0.42, physics.isHeavyProp(candidate) ? 65 : 40);
+    };
 
     const tryRayUi = (): boolean => {
       _tempMat.identity().extractRotation(controller.matrixWorld);
@@ -208,43 +279,32 @@ export function createXrRig(
     const tryGrab = () => {
       if (rig.grabbedProp || rig.grabbedCloth) return;
       rig.grip.getWorldPosition(_tempVec);
+      rig.worldPos.copy(_tempVec);
       const other = rigs.find((r) => r.index !== index);
-      if (other?.grabbedProp && physics.isHeavyProp(other.grabbedProp) && other.grabbedProp.mesh.position.distanceTo(_tempVec) < 0.95) {
-        rig.grabbedProp = other.grabbedProp;
-        rig.samples.length = 0;
-        rig.grip.getWorldQuaternion(_tempQuat).invert();
-        rig.grabOffsetLocal.copy(other.grabbedProp.mesh.position).sub(_tempVec).applyQuaternion(_tempQuat);
-        rig.grabQuatOffset.copy(_tempQuat).multiply(other.grabbedProp.mesh.quaternion);
-        pulseRig(rig, 0.45, 48);
+      if (other?.grabbedProp && physics.isHeavyProp(other.grabbedProp) && other.grabbedProp.mesh.position.distanceTo(_tempVec) < 0.85) {
+        snapIntoPalm(other.grabbedProp, true);
         return;
       }
-      if (cloth.tryGrabNode(_tempVec, `vr_${index}`, 0.44)) {
+      if (cloth.tryGrabNode(_tempVec, `vr_${index}`, 0.42)) {
         rig.grabbedCloth = true;
         pulseRig(rig, 0.3, 32);
         return;
       }
-      const cfg = DIFFICULTIES[physics.getDifficulty()];
-      let candidate = physics.findNearestProp(_tempVec, cfg.grabAssistRadius);
-      if (!candidate) {
-        _tempMat.identity().extractRotation(controller.matrixWorld);
-        raycaster.ray.origin.setFromMatrixPosition(controller.matrixWorld);
-        raycaster.ray.direction.set(0, 0, -1).applyMatrix4(_tempMat);
-        const hits = raycaster.intersectObjects(physics.hitMeshes, false);
-        if (hits.length > 0 && hits[0].distance < 3.6 + cfg.grabAssistRadius) {
-          candidate = physics.getPropByMesh(hits[0].object);
-        }
+      // 1) Close Alyx palm snap (0.42m around palm)
+      const near = physics.findNearestProp(_tempVec, 0.42 + DIFFICULTIES[physics.getDifficulty()].grabAssistRadius * 0.25);
+      if (near) {
+        snapIntoPalm(near, false);
+        return;
       }
-      if (!candidate) return;
-      rig.grabbedProp = candidate;
-      rig.samples.length = 0;
-      rig.grip.getWorldQuaternion(_tempQuat).invert();
-      rig.grabOffsetLocal.copy(candidate.mesh.position).sub(_tempVec).applyQuaternion(_tempQuat);
-      rig.grabQuatOffset.copy(_tempQuat).multiply(candidate.mesh.quaternion);
-      physics.grabProp(candidate, `vr_${index}`);
-      pulseRig(rig, physics.isHeavyProp(candidate) ? 0.65 : 0.4, physics.isHeavyProp(candidate) ? 70 : 42);
+      // 2) Gravity gloves lock-on (NO towing at end of beam — wrist-flick pulls prop through the air into palm!)
+      if (rig.gravTarget && !rig.gravTarget.broken) {
+        rig.gravHold = true;
+        pulseRig(rig, 0.25, 25);
+      }
     };
 
     const tryRelease = () => {
+      rig.gravHold = false;
       computeThrowVel(rig.samples, rig.vel);
       if (rig.grabbedCloth) {
         cloth.releaseGrabbed(`vr_${index}`, rig.vel);
@@ -279,14 +339,16 @@ export function createXrRig(
           return;
         }
       }
-      if (!tryRayUi()) tryGrab();
+      if (tryRayUi()) return;
+      // Right trigger grabs close objects too; Left empty trigger doubles as Push-to-Talk!
+      if (rig.handedness !== 'left') tryGrab();
     });
     controller.addEventListener('selectend', () => {
       if (rig.grabbedProp && rig.grabbedProp.kind === 'extinguisher') {
         physics.setPropGadgetActive(rig.grabbedProp, false);
         return;
       }
-      tryRelease();
+      if (rig.handedness !== 'left') tryRelease();
     });
 
     return rig;
@@ -325,11 +387,13 @@ export function createXrRig(
     if (snapCooldown > 0) snapCooldown -= dt;
     moveSpeed = 0;
 
-    // Smooth crouch height transition (hides player behind crates/parapets!)
-    const targetCrouch = crouching ? -0.58 : 0;
+    if (!gravRing.parent && playerRig.parent) playerRig.parent.add(gravRing);
+    gravRing.visible = false;
+
+    const targetCrouch = crouching ? -0.56 : 0;
     crouchOffset = THREE.MathUtils.lerp(crouchOffset, targetCrouch, Math.min(1, dt * 10));
 
-    const floorY = env.sampleGroundHeight(playerRig.position.x, playerRig.position.z) + crouchOffset;
+    const floorY = env.sampleGroundHeight(playerRig.position.x, playerRig.position.z) + crouchOffset + postureOffsetY;
     if (!grounded || playerRig.position.y > floorY + 0.02) {
       verticalVel -= 13.5 * dt;
       playerRig.position.y += verticalVel * dt;
@@ -344,11 +408,13 @@ export function createXrRig(
     }
 
     let hoveredHolo: HoloAction | null = null;
+    camera.getWorldPosition(_playerPos);
 
     for (let i = 0; i < rigs.length; i++) {
       const rig = rigs[i];
       if (!presenting || !rig.inputSource) continue;
 
+      rig.rayLine.visible = holoPanel.isVisible();
       rig.grip.getWorldPosition(rig.worldPos);
       rig.grip.getWorldQuaternion(rig.worldQuat);
 
@@ -364,8 +430,50 @@ export function createXrRig(
       const gripVal = gp?.buttons?.[1]?.value ?? 0;
       const thumbTouch = (gp?.buttons?.[3]?.touched || gp?.buttons?.[4]?.touched || gp?.buttons?.[5]?.touched) ? 1 : 0;
       rig.fingers.trigger = triggerVal;
-      rig.fingers.grip = gripVal;
-      rig.fingers.thumb = thumbTouch;
+      rig.fingers.grip = rig.grabbedProp ? 0.92 : gripVal;
+      rig.fingers.thumb = rig.grabbedProp ? 0.85 : thumbTouch;
+
+      // Gravity-glove aiming reticle + wrist-flick ballistic pull straight into palm!
+      if (!rig.grabbedProp && !rig.grabbedCloth && !holoPanel.isVisible()) {
+        _tempMat.identity().extractRotation(rig.controller.matrixWorld);
+        raycaster.ray.origin.setFromMatrixPosition(rig.controller.matrixWorld);
+        raycaster.ray.direction.set(0, 0, -1).applyMatrix4(_tempMat);
+        const hits = raycaster.intersectObjects(physics.hitMeshes, false);
+        if (hits.length > 0 && hits[0].distance < 5.5) {
+          const cand = physics.getPropByMesh(hits[0].object);
+          if (cand && !cand.broken) {
+            rig.gravTarget = cand;
+            gravRing.position.copy(cand.mesh.position).addScaledVector(raycaster.ray.direction, -0.22);
+            gravRing.lookAt(_playerPos);
+            gravRing.visible = true;
+          }
+        } else if (!rig.gravHold) {
+          rig.gravTarget = null;
+        }
+
+        // Wrist flick back toward chest launches targeted object along ballistic arc into palm!
+        if (rig.gravHold && rig.gravTarget && !rig.gravTarget.broken) {
+          _toHead.subVectors(_playerPos, rig.worldPos).normalize();
+          const pullSpeed = rig.vel.dot(_toHead);
+          if (pullSpeed > 0.72) {
+            physics.launchPropToward(rig.gravTarget, rig.worldPos);
+            pulseRig(rig, 0.45, 45);
+            rig.gravHold = false;
+            rig.gravTarget = null;
+          }
+        }
+        // Auto-catch flying prop arriving near closed gripping hand!
+        if (gripVal > 0.55) {
+          const fly = physics.findNearestProp(rig.worldPos, 0.48);
+          if (fly && !fly.grabbedBy) {
+            rig.grabbedProp = fly;
+            rig.grabOffsetLocal.set(0, -0.01, -0.05);
+            rig.grabQuatOffset.identity();
+            physics.grabProp(fly, `vr_${rig.index}`);
+            pulseRig(rig, 0.48, 52);
+          }
+        }
+      }
 
       if (rig.grabbedProp) {
         const other = rigs[1 - i];
@@ -385,9 +493,9 @@ export function createXrRig(
           physics.moveGrabbedProp(rig.grabbedProp, _p0, _tempQuat2, false);
           if (isHeavy) {
             heavyHapticTimer += dt;
-            if (heavyHapticTimer >= 0.11) {
+            if (heavyHapticTimer >= 0.12) {
               heavyHapticTimer = 0;
-              pulseRig(rig, 0.54, 82);
+              pulseRig(rig, 0.46, 70);
             }
           }
         }
@@ -408,12 +516,33 @@ export function createXrRig(
 
         if (rig.handedness === 'left') {
           if (btn4 && !rig.prevBtn4) { callbacks.onToggleMenu(); pulseRig(rig, 0.36, 36); }
-          if (btn5 && !rig.prevBtn5) { callbacks.onToggleMic(); pulseRig(rig, 0.38, 42); }
           if (thumbClick && !rig.prevThumbClick) {
             sprinting = !sprinting;
             if (sprinting) crouching = false;
             pulseRig(rig, 0.25, 28);
           }
+
+          // Reliable manual Push-to-Talk: HOLD Left Y OR Left Trigger (when left hand is empty & menu closed!)
+          const leftTrigDown = !rig.grabbedProp && !holoPanel.isVisible() && triggerVal > 0.55;
+          if (btn5 && !rig.prevBtn5 && !pttActiveHand) {
+            pttActiveHand = 'y';
+            callbacks.onPttStart();
+            pulseRig(rig, 0.32, 32);
+          } else if (!btn5 && rig.prevBtn5 && pttActiveHand === 'y') {
+            pttActiveHand = null;
+            callbacks.onPttStop();
+            pulseRig(rig, 0.25, 28);
+          }
+          if (leftTrigDown && !rig.prevLeftTrigPtt && !pttActiveHand) {
+            pttActiveHand = 'trigger';
+            callbacks.onPttStart();
+            pulseRig(rig, 0.32, 32);
+          } else if (!leftTrigDown && rig.prevLeftTrigPtt && pttActiveHand === 'trigger') {
+            pttActiveHand = null;
+            callbacks.onPttStop();
+            pulseRig(rig, 0.25, 28);
+          }
+          rig.prevLeftTrigPtt = leftTrigDown;
 
           if (gp.axes.length >= 4) {
             const mx = gp.axes[2] ?? 0;
@@ -470,7 +599,7 @@ export function createXrRig(
         rig.prevHoloPoke = pokingHolo;
       }
 
-      if (rig.worldPos.distanceTo(env.beaconWorldPos) < 0.35) {
+      if (rig.worldPos.distanceTo(env.beaconWorldPos) < 0.38) {
         callbacks.onBeaconPressed();
         pulseRig(rig, 0.8, 120);
       }
@@ -478,10 +607,10 @@ export function createXrRig(
 
     if (presenting) {
       hapticsTimer += dt;
-      if (hapticsTimer >= 0.12) {
+      if (hapticsTimer >= 0.14) {
         hapticsTimer = 0;
-        const intensity = Math.min(0.85, ufoPulse * 0.24 + scanProximity * 0.6);
-        if (intensity > 0.14) pulseHand('both', intensity, 95);
+        const intensity = Math.min(0.85, ufoPulse * 0.22 + scanProximity * 0.58);
+        if (intensity > 0.15) pulseHand('both', intensity, 90);
       }
     }
     holoPanel.setHoveredAction(hoveredHolo);
@@ -496,6 +625,9 @@ export function createXrRig(
     getLookDirection: () => camera.getWorldDirection(_lookDir),
     isCrouching: () => crouching,
     isSprinting: () => sprinting,
+    getPosture: () => posture,
+    setPosture,
+    recenterView,
     toggleCrouch,
     setSprinting: (s) => { sprinting = s; if (s) crouching = false; },
     getHandTransforms: () => {
@@ -530,6 +662,8 @@ export function createXrRig(
         session.addEventListener('end', () => { activeSession = null; callbacks.onSessionChange(false); });
         await renderer.xr.setSession(session);
         callbacks.onSessionChange(true);
+        // Auto-apply selected posture height offset on XR session start!
+        setTimeout(() => setPosture(posture), 450);
         return true;
       } catch (e) {
         callbacks.onError(`Помилка VR: ${e instanceof Error ? e.message : String(e)}`);
@@ -538,6 +672,6 @@ export function createXrRig(
     },
     endSession: async () => { if (activeSession) await activeSession.end(); },
     update,
-    dispose: () => { void activeSession?.end(); },
+    dispose: () => { void activeSession?.end(); gravRing.geometry.dispose(); },
   };
 }

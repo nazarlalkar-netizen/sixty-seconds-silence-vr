@@ -84,6 +84,7 @@ export function createWaterStreamSystem(): WaterStreamHandle {
       }
     }
 
+    let activeCount = 0;
     for (let i = 0; i < MAX_DROPS; i++) {
       const d = drops[i];
       if (!d.active) {
@@ -94,6 +95,7 @@ export function createWaterStreamSystem(): WaterStreamHandle {
         continue;
       }
 
+      activeCount++;
       d.age += dt;
       d.vel.y -= 9.81 * dt;
       d.pos.addScaledVector(d.vel, dt);
@@ -118,7 +120,8 @@ export function createWaterStreamSystem(): WaterStreamHandle {
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
     }
-    mesh.instanceMatrix.needsUpdate = true;
+    mesh.visible = activeCount > 0;
+    if (activeCount > 0) mesh.instanceMatrix.needsUpdate = true;
   };
 
   const dispose = () => {

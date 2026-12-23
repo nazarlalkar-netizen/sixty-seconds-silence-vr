@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { FxSystemHandle } from './fx';
 import type { ProceduralTextures } from './textures';
 import {
@@ -67,6 +68,7 @@ export interface PhysicsWorldHandle {
   togglePropGadget: (prop: PhysicsProp) => boolean;
   releaseProp: (prop: PhysicsProp, throwVel: THREE.Vector3) => void;
   shovePropAt: (prop: PhysicsProp, impulse: THREE.Vector3) => void;
+  launchPropToward: (prop: PhysicsProp, targetPos: THREE.Vector3) => void;
   spawnDynamicProp: (kind: PropKind, pos: THREE.Vector3) => PhysicsProp;
   clearSpawnedProps: () => void;
   resetAllProps: () => void;
@@ -148,12 +150,53 @@ export async function createPhysicsWorld(
   }
 
   const shadowGeo = new THREE.CircleGeometry(0.42, 12);
+  shadowGeo.rotateX(-Math.PI / 2);
   const shadowMat = new THREE.MeshBasicMaterial({ map: textures.contactShadow, transparent: true, opacity: 0.62, depthWrite: false });
+  const shadowInstanced = new THREE.InstancedMesh(shadowGeo, shadowMat, 32);
+  shadowInstanced.count = 0;
+  shadowInstanced.frustumCulled = false;
+  group.add(shadowInstanced);
+  const _shadowDummy = new THREE.Object3D();
+  let shadowDirty = true;
   const shardGeo = new THREE.TetrahedronGeometry(0.045, 0);
   const emitterPool: PourEmitter[] = [];
 
   const isHeavyProp = (p: PhysicsProp) =>
     p.kind === 'barrel' || p.kind === 'crate' || p.kind === 'debris' || p.kind === 'battery' || p.kind === 'monitor';
+
+  const propSolidMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.54, metalness: 0.34 });
+  const propGlassMat = new THREE.MeshPhysicalMaterial({ color: '#a8cbe0', roughness: 0.08, metalness: 0.05, transparent: true, opacity: 0.58, clearcoat: 1.0 });
+  const propGreenGlassMat = new THREE.MeshPhysicalMaterial({ color: '#6b9472', roughness: 0.09, metalness: 0.08, transparent: true, opacity: 0.68, clearcoat: 1.0 });
+
+  // Merge multiple colored sub-parts into ONE draw call per prop!
+  const bakeColoredPart = (
+    geo: THREE.BufferGeometry,
+    hex: string,
+    tx = 0,
+    ty = 0,
+    tz = 0,
+    rx = 0,
+    ry = 0,
+    rz = 0,
+  ): THREE.BufferGeometry => {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    geo.dispose();
+    if (rx || ry || rz) {
+      const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz));
+      g.applyMatrix4(m);
+    }
+    if (tx || ty || tz) g.translate(tx, ty, tz);
+    const c = new THREE.Color(hex);
+    const count = g.attributes.position.count;
+    const cols = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      cols[i * 3] = c.r;
+      cols[i * 3 + 1] = c.g;
+      cols[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    return g;
+  };
 
   const makeProp = (def: PropDef): PhysicsProp => {
     const g = new THREE.Group();
@@ -163,105 +206,130 @@ export async function createPhysicsWorld(
     let spotCone: THREE.Mesh | undefined;
     let pointLight: THREE.PointLight | undefined;
 
+    const solidParts: THREE.BufferGeometry[] = [];
+
     if (def.kind === 'barrel') {
-      const mat = new THREE.MeshStandardMaterial({ map: textures.rustedMetal.map, normalMap: textures.rustedMetal.normalMap, roughnessMap: textures.rustedMetal.roughnessMap, color: '#8c493e', roughness: 0.56, metalness: 0.72 });
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(def.size[0], def.size[0], def.size[1] * 2, 14), mat);
-      m.castShadow = true; m.receiveShadow = true; g.add(m); hit.push(m);
-      const lipMat = new THREE.MeshStandardMaterial({ color: '#1b2128', roughness: 0.4, metalness: 0.88 });
-      for (const y of [-def.size[1], 0, def.size[1]]) {
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(def.size[0] * 0.99, 0.016, 6, 16), lipMat);
-        rim.rotation.x = Math.PI / 2; rim.position.y = y; g.add(rim);
+      // Realistic olive-drab & rusted 200L industrial drum with rolled ribs + bung caps
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(def.size[0], def.size[0], def.size[1] * 2, 14), '#3b4a3f'));
+      for (const y of [-def.size[1] + 0.02, -0.14, 0.14, def.size[1] - 0.02]) {
+        solidParts.push(bakeColoredPart(new THREE.TorusGeometry(def.size[0] * 1.01, 0.018, 5, 14), '#272c2a', 0, y, 0, Math.PI / 2));
       }
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.032, 0.032, 0.035, 8), '#7a4b32', 0.13, def.size[1] + 0.01, 0.06));
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.02, 0.02, 0.03, 8), '#1c1f22', -0.14, def.size[1] + 0.01, -0.05));
     } else if (def.kind === 'crate') {
-      const mat = new THREE.MeshStandardMaterial({ map: textures.crateWood.map, normalMap: textures.crateWood.normalMap, roughnessMap: textures.crateWood.roughnessMap, roughness: 0.9, metalness: 0.08 });
-      const m = new THREE.Mesh(new THREE.BoxGeometry(def.size[0] * 2, def.size[1] * 2, def.size[2] * 2), mat);
-      m.castShadow = true; m.receiveShadow = true; g.add(m); hit.push(m);
+      // Tactical steel-framed supply crate with reinforced corner brackets & side handles
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(def.size[0] * 2, def.size[1] * 2, def.size[2] * 2), '#4e4133'));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(def.size[0] * 2.04, 0.06, def.size[2] * 2.04), '#24292e', 0, def.size[1] - 0.04, 0));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(def.size[0] * 2.04, 0.06, def.size[2] * 2.04), '#24292e', 0, -def.size[1] + 0.04, 0));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.14, 0.08, 0.04), '#808890', 0, 0.16, def.size[2] + 0.015));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.14, 0.08, 0.04), '#808890', 0, 0.16, -def.size[2] - 0.015));
     } else if (def.kind === 'debris') {
-      const mat = new THREE.MeshStandardMaterial({ map: textures.concreteWall.map, normalMap: textures.concreteWall.normalMap, roughness: 0.96 });
-      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(0.26, 0), mat);
-      m.castShadow = true; g.add(m); hit.push(m);
+      solidParts.push(bakeColoredPart(new THREE.DodecahedronGeometry(0.24, 0), '#3d4147'));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.32, 0.12, 0.18), '#32363c', 0.08, -0.04, 0.04, 0.2, 0.4, 0.1));
     } else if (def.kind === 'battery') {
-      const mat = new THREE.MeshStandardMaterial({ color: '#202930', roughness: 0.34, metalness: 0.86, emissive: '#6caac4', emissiveIntensity: 0.72 });
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(def.size[0], def.size[0], def.size[1] * 2, 12), mat);
-      m.castShadow = true; g.add(m); hit.push(m);
-      const ribMat = new THREE.MeshStandardMaterial({ color: '#1b2026', roughness: 0.3, metalness: 0.92 });
-      for (const y of [-def.size[1] + 0.04, -0.1, 0.1, def.size[1] - 0.04]) {
-        const cap = new THREE.Mesh(new THREE.CylinderGeometry(def.size[0] * 1.12, def.size[0] * 1.12, 0.06, 12), ribMat);
-        cap.position.y = y; g.add(cap);
-      }
+      // Heavy industrial portable power case (pelican-style case with carry handle + muted LED strip)
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.28, 0.44, 0.22), '#2b333a', 0, -0.04, 0));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.31, 0.06, 0.25), '#171b20', 0, 0.16, 0));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.31, 0.06, 0.25), '#171b20', 0, -0.24, 0));
+      // Top carry handle
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.18, 0.032, 0.04), '#171b20', 0, 0.26, 0));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.03, 0.08, 0.035), '#5b6670', -0.08, 0.22, 0));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.03, 0.08, 0.035), '#5b6670', 0.08, 0.22, 0));
+      // Muted teal charge indicator bar baked into merged prop geometry
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.16, 0.025, 0.02), '#63b4cc', 0, 0.06, 0.112));
     } else if (def.kind === 'water_bottle') {
-      const mat = new THREE.MeshStandardMaterial({ color: '#a8cbe0', roughness: 0.12, metalness: 0.05, transparent: true, opacity: 0.62 });
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.065, 0.28, 10), mat);
-      g.add(m); hit.push(m);
-      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.055, 0.07, 8), mat);
-      neck.position.y = 0.175; g.add(neck);
+      const prof = [
+        new THREE.Vector2(0, -0.15), new THREE.Vector2(0.056, -0.15),
+        new THREE.Vector2(0.06, -0.04), new THREE.Vector2(0.056, 0.06),
+        new THREE.Vector2(0.025, 0.13), new THREE.Vector2(0.025, 0.17),
+      ];
+      const b = new THREE.Mesh(new THREE.LatheGeometry(prof, 10), propGlassMat);
+      g.add(b); hit.push(b);
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.027, 0.027, 0.032, 8), '#265c8a', 0, 0.175, 0));
     } else if (def.kind === 'jerrycan') {
-      const mat = new THREE.MeshStandardMaterial({ color: '#344c59', roughness: 0.52, metalness: 0.25 });
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.22), mat);
-      m.castShadow = true; g.add(m); hit.push(m);
-      const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.035, 0.08, 8), new THREE.MeshStandardMaterial({ color: '#1b2126' }));
-      spout.position.set(0.08, 0.23, 0); g.add(spout);
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.3, 0.38, 0.2), '#2a4a5e', 0, -0.02, 0));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.16, 0.04, 0.05), '#172834', -0.04, 0.2, 0));
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.028, 0.032, 0.09, 8), '#1c2026', 0.08, 0.21, 0, 0, 0, -0.25));
     } else if (def.kind === 'glass_bottle') {
-      const mat = new THREE.MeshStandardMaterial({ color: '#7da882', roughness: 0.09, metalness: 0.1, transparent: true, opacity: 0.72 });
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.056, 0.22, 10), mat);
-      g.add(m); hit.push(m);
-      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.048, 0.1, 8), mat);
-      neck.position.y = 0.16; g.add(neck);
+      const prof = [
+        new THREE.Vector2(0, -0.14), new THREE.Vector2(0.05, -0.14),
+        new THREE.Vector2(0.052, 0.01), new THREE.Vector2(0.02, 0.11),
+        new THREE.Vector2(0.02, 0.165),
+      ];
+      const b = new THREE.Mesh(new THREE.LatheGeometry(prof, 10), propGreenGlassMat);
+      g.add(b); hit.push(b);
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.022, 0.022, 0.025, 8), '#c8b16a', 0, 0.17, 0));
     } else if (def.kind === 'glass_lamp') {
-      const mat = new THREE.MeshStandardMaterial({ color: '#d9c8ae', roughness: 0.2, emissive: '#e8c18a', emissiveIntensity: 0.85 });
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.34, 10), mat);
-      g.add(m); hit.push(m);
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.11, 0.12, 0.07, 10), '#1f252c', 0, -0.13, 0));
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.1, 0.11, 0.05, 10), '#1f252c', 0, 0.13, 0));
+      const bulb = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.22, 10), new THREE.MeshStandardMaterial({ color: '#c4b18e', roughness: 0.25, emissive: '#e8b978', emissiveIntensity: 0.65 }));
+      g.add(bulb); hit.push(bulb);
     } else if (def.kind === 'monitor') {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.36), new THREE.MeshStandardMaterial({ color: '#2b3038', roughness: 0.5, metalness: 0.35 }));
-      body.castShadow = true; g.add(body); hit.push(body);
-      const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.24), new THREE.MeshBasicMaterial({ color: '#7ea4b5' }));
-      screen.position.z = 0.185; g.add(screen);
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.42, 0.34, 0.34), '#2a2f36'));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.38, 0.26, 0.04), '#171b20', 0, 0, 0.16));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.32, 0.2, 0.008), '#587888', 0, 0, 0.184));
     } else if (def.kind === 'gel_ball') {
-      const mat = new THREE.MeshStandardMaterial({ color: '#6ec4cc', roughness: 0.14, metalness: 0.05, transparent: true, opacity: 0.84, emissive: '#3f7a8a', emissiveIntensity: 0.35 });
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 12), mat);
-      m.castShadow = true; g.add(m); hit.push(m);
-    } else if (def.kind === 'foam_block') {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.32), new THREE.MeshStandardMaterial({ color: '#9c8b5e', roughness: 0.96 }));
-      m.castShadow = true; g.add(m); hit.push(m);
-    } else if (def.kind === 'crush_can') {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.16, 12), new THREE.MeshStandardMaterial({ color: '#9aa4ad', roughness: 0.32, metalness: 0.88 }));
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), new THREE.MeshStandardMaterial({ color: '#5497a6', roughness: 0.18, metalness: 0.08, transparent: true, opacity: 0.85 }));
       g.add(m); hit.push(m);
+    } else if (def.kind === 'foam_block') {
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.32, 0.26, 0.32), '#8c7e58'));
+    } else if (def.kind === 'crush_can') {
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.044, 0.044, 0.15, 10), '#8f99a3'));
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.042, 0.044, 0.015, 10), '#2d3238', 0, 0.08, 0));
     } else if (def.kind === 'flashlight') {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.032, 0.26, 10), new THREE.MeshStandardMaterial({ color: '#24292e', roughness: 0.4, metalness: 0.85 }));
-      m.castShadow = true; g.add(m); hit.push(m);
-      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.033, 10), new THREE.MeshBasicMaterial({ color: '#eef4ff' }));
-      lens.rotation.x = -Math.PI / 2; lens.position.y = 0.132; g.add(lens);
+      // Knurled tactical flashlight with flared reflector head, tail cap, and side button
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.025, 0.025, 0.2, 10), '#1f242b', 0, -0.02, 0));
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.042, 0.027, 0.075, 10), '#282f38', 0, 0.115, 0));
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.028, 0.026, 0.032, 8), '#4a525c', 0, -0.125, 0));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.016, 0.028, 0.012), '#963028', 0, 0.04, 0.026));
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.034, 0.034, 0.008, 10), '#dce6f2', 0, 0.152, 0));
       spotLight = new THREE.SpotLight('#e8f1ff', 0, 28, Math.PI * 0.2, 0.48, 1.3);
-      spotLight.position.set(0, 0.15, 0);
+      spotLight.position.set(0, 0.17, 0);
       spotLight.castShadow = false;
-      spotLight.shadow.mapSize.set(512, 512);
       const sTarget = new THREE.Object3D();
       sTarget.position.set(0, 5.0, 0);
       g.add(sTarget);
       spotLight.target = sTarget;
       g.add(spotLight);
       spotCone = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.04, 1.5, 6.2, 12, 1, true),
-        new THREE.MeshBasicMaterial({ color: '#dce9f7', transparent: true, opacity: 0.1, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+        new THREE.CylinderGeometry(0.04, 1.3, 5.8, 10, 1, true),
+        new THREE.MeshBasicMaterial({ color: '#dce9f7', transparent: true, opacity: 0.08, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
       );
-      spotCone.position.y = 3.2; spotCone.visible = false; g.add(spotCone);
+      spotCone.position.y = 3.05; spotCone.visible = false; g.add(spotCone);
     } else if (def.kind === 'extinguisher') {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.5, 12), new THREE.MeshStandardMaterial({ color: '#8f2924', roughness: 0.4, metalness: 0.55 }));
-      m.castShadow = true; g.add(m); hit.push(m);
-      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.025, 0.12, 8), new THREE.MeshStandardMaterial({ color: '#1b2026' }));
-      nozzle.rotation.z = Math.PI / 2; nozzle.position.set(0.09, 0.25, 0); g.add(nozzle);
+      // Detailed CO2 fire extinguisher: crimson tank, dome collar, squeeze handle, pressure gauge, hose + flared nozzle
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.092, 0.092, 0.44, 12), '#8c2320', 0, -0.02, 0));
+      solidParts.push(bakeColoredPart(new THREE.SphereGeometry(0.092, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), '#8c2320', 0, 0.2, 0));
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.028, 0.034, 0.055, 8), '#23282e', 0, 0.285, 0));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.11, 0.018, 0.024), '#171b20', -0.04, 0.32, 0, 0, 0, -0.18));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.08, 0.024, 0.022), '#c8cfd6', 0.04, 0.295, 0));
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.014, 0.026, 0.16, 8), '#181c20', 0.12, 0.24, 0, 0, 0, -1.25));
     } else if (def.kind === 'flare') {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.26, 10), new THREE.MeshStandardMaterial({ color: '#9e2620', roughness: 0.55 }));
-      g.add(m); hit.push(m);
-      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), new THREE.MeshBasicMaterial({ color: '#ff5240' }));
-      tip.position.y = 0.14; g.add(tip);
+      // Rugged ribbed road flare with striker cap
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.028, 0.028, 0.24, 10), '#942822'));
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.031, 0.031, 0.045, 10), '#1f2328', 0, -0.11, 0));
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.03, 0.03, 0.03, 10), '#2b3036', 0, 0.115, 0));
+      solidParts.push(bakeColoredPart(new THREE.SphereGeometry(0.028, 8, 6), '#ff5240', 0, 0.14, 0));
       pointLight = new THREE.PointLight('#ff3b30', 0, 14, 1.5);
       pointLight.position.y = 0.18; g.add(pointLight);
     } else {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.24, 0.08), new THREE.MeshStandardMaterial({ color: '#2b3136', roughness: 0.72 }));
-      g.add(m); hit.push(m);
-      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.008, 0.24, 6), new THREE.MeshStandardMaterial({ color: '#1a1e24' }));
-      ant.position.set(0.04, 0.22, 0); g.add(ant);
+      // Tactical walkie-talkie with speaker grille, side PTT, and rubber whip antenna
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.11, 0.2, 0.055), '#262c32'));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.075, 0.045, 0.01), '#5c786e', 0, 0.04, 0.028));
+      solidParts.push(bakeColoredPart(new THREE.BoxGeometry(0.078, 0.06, 0.01), '#171b20', 0, -0.04, 0.028));
+      solidParts.push(bakeColoredPart(new THREE.CylinderGeometry(0.006, 0.009, 0.22, 6), '#171a1f', 0.035, 0.2, 0));
+    }
+
+    if (solidParts.length > 0) {
+      const merged = mergeGeometries(solidParts, false);
+      for (const sp of solidParts) sp.dispose();
+      if (merged) {
+        const mesh = new THREE.Mesh(merged, propSolidMat);
+        mesh.receiveShadow = true;
+        mesh.castShadow = false; // Crisp contact shadows keep Quest 3 under 70 draw calls!
+        g.add(mesh);
+        hit.push(mesh);
+      }
     }
 
     _tmpEuler.set(def.rotation[0], def.rotation[1], def.rotation[2]);
@@ -299,18 +367,10 @@ export async function createPhysicsWorld(
     const collider = world.createCollider(colDesc, body);
 
     const heavy = def.kind === 'barrel' || def.kind === 'crate' || def.kind === 'debris' || def.kind === 'battery' || def.kind === 'monitor';
-    let shadowDecal: THREE.Mesh | undefined;
-    if (heavy) {
-      shadowDecal = new THREE.Mesh(shadowGeo, shadowMat);
-      shadowDecal.rotation.x = -Math.PI / 2;
-      shadowDecal.position.set(def.position[0], 0.013, def.position[2]);
-      const sc = def.kind === 'crate' ? 1.45 : def.kind === 'barrel' ? 1.1 : 0.85;
-      shadowDecal.scale.set(sc, sc, 1);
-      group.add(shadowDecal);
-    }
+    if (heavy) shadowDirty = true;
 
     const prop: PhysicsProp = {
-      id: def.id, kind: def.kind, mesh: g, hitMeshes: hit, shadowDecal, body, collider, initial: def,
+      id: def.id, kind: def.kind, mesh: g, hitMeshes: hit, body, collider, initial: def,
       grabbedBy: null, squeeze: 0, bounceSpring: 0, broken: false, shards: [],
       gadgetActive: false, spotLight, spotCone, pointLight, lastVel: new THREE.Vector3(),
     };
@@ -328,7 +388,7 @@ export async function createPhysicsWorld(
   const shatterProp = (p: PhysicsProp, impactSpeed: number) => {
     p.broken = true;
     p.mesh.visible = false;
-    if (p.shadowDecal) p.shadowDecal.visible = false;
+    shadowDirty = true;
     p.collider.setSensor(true);
     p.body.sleep();
     const pos = p.body.translation();
@@ -391,7 +451,7 @@ export async function createPhysicsWorld(
       p.shards.length = 0;
       p.broken = false;
       p.mesh.visible = true;
-      if (p.shadowDecal) p.shadowDecal.visible = true;
+      shadowDirty = true;
       p.collider.setSensor(false);
       p.gadgetActive = false;
       if (p.spotLight) { p.spotLight.intensity = 0; p.spotLight.castShadow = false; }
@@ -429,7 +489,7 @@ export async function createPhysicsWorld(
         const hi = hitMeshes.indexOf(hm);
         if (hi >= 0) hitMeshes.splice(hi, 1);
       }
-      if (p.shadowDecal) group.remove(p.shadowDecal);
+      shadowDirty = true;
       group.remove(p.mesh);
       meshToProp.delete(p.mesh);
       handleToProp.delete(p.collider.handle);
@@ -453,7 +513,7 @@ export async function createPhysicsWorld(
 
       if (p.kind === 'flashlight' && p.spotLight && p.spotCone) {
         p.spotLight.intensity = p.gadgetActive ? 36 : 0;
-        p.spotLight.castShadow = p.gadgetActive;
+        p.spotLight.castShadow = false;
         p.spotCone.visible = p.gadgetActive;
       }
       if (p.kind === 'flare' && p.pointLight) {
@@ -539,12 +599,7 @@ export async function createPhysicsWorld(
             p.body.setTranslation({ x: p.initial.position[0], y: p.initial.position[1] + 0.5, z: p.initial.position[2] }, true);
             p.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
           }
-          if (p.shadowDecal) {
-            const fy = sampleFloorY(t.x, t.z);
-            const h = Math.max(0, t.y - fy);
-            p.shadowDecal.position.set(t.x, fy + 0.013, t.z);
-            p.shadowDecal.visible = h < 3.5;
-          }
+          if (isHeavyProp(p)) shadowDirty = true;
         }
       }
       if (p.broken) {
@@ -564,6 +619,29 @@ export async function createPhysicsWorld(
         const expandXZ = 1 / Math.sqrt(squashY);
         p.mesh.scale.set(expandXZ, squashY, expandXZ);
       }
+    }
+
+    if (shadowDirty) {
+      shadowDirty = false;
+      let count = 0;
+      for (let i = 0; i < props.length && count < 32; i++) {
+        const p = props[i];
+        if (p.broken || !isHeavyProp(p)) continue;
+        const tx = p.mesh.position.x;
+        const ty = p.mesh.position.y;
+        const tz = p.mesh.position.z;
+        const fy = sampleFloorY(tx, tz);
+        const h = Math.max(0, ty - fy);
+        if (h >= 3.5) continue;
+        const sc = p.kind === 'crate' ? 1.45 : p.kind === 'barrel' ? 1.1 : 0.85;
+        _shadowDummy.position.set(tx, fy + 0.013, tz);
+        _shadowDummy.rotation.set(0, 0, 0);
+        _shadowDummy.scale.set(sc, 1, sc);
+        _shadowDummy.updateMatrix();
+        shadowInstanced.setMatrixAt(count++, _shadowDummy.matrix);
+      }
+      shadowInstanced.count = count;
+      shadowInstanced.instanceMatrix.needsUpdate = true;
     }
   };
 
@@ -637,10 +715,30 @@ export async function createPhysicsWorld(
       p.body.applyImpulse({ x: impulse.x, y: impulse.y, z: impulse.z }, true);
       p.body.wakeUp();
     },
+    launchPropToward: (p, targetPos) => {
+      if (p.broken) return;
+      p.grabbedBy = null;
+      const t = p.body.translation();
+      const dx = targetPos.x - t.x;
+      const dy = targetPos.y - t.y + 0.14;
+      const dz = targetPos.z - t.z;
+      const peakLift = Math.max(0.45, dy + 0.42);
+      const g = Math.abs(GRAVITY_Y);
+      const vy = Math.sqrt(2 * g * peakLift);
+      const tUp = vy / g;
+      const tDown = Math.sqrt(Math.max(0.05, 2 * Math.max(0.08, peakLift - dy)) / g);
+      const totalT = Math.max(0.32, Math.min(0.9, tUp + tDown));
+      const vx = THREE.MathUtils.clamp(dx / totalT, -10, 10);
+      const vz = THREE.MathUtils.clamp(dz / totalT, -10, 10);
+      p.body.setLinvel({ x: vx, y: vy, z: vz }, true);
+      p.body.setAngvel({ x: (Math.random() - 0.5) * 4, y: (Math.random() - 0.5) * 4, z: (Math.random() - 0.5) * 4 }, true);
+      p.body.wakeUp();
+    },
     spawnDynamicProp, clearSpawnedProps, resetAllProps, getWaterEmitters, update,
     dispose: () => {
       eventQueue.free();
       world.free();
+      propSolidMat.dispose(); propGlassMat.dispose(); propGreenGlassMat.dispose();
       shadowGeo.dispose(); shadowMat.dispose(); shardGeo.dispose();
     },
   };

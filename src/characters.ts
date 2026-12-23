@@ -14,6 +14,9 @@ interface VoiceEntry {
 }
 type VoiceManifest = Record<CharacterId, Record<string, VoiceEntry>>;
 
+const ANTI_REPEAT_WINDOW = 15;
+const AUTO_SPEECH_COOLDOWN_SEC = 25.0;
+
 export type NpcStatusTag = 'none' | 'listening' | 'thinking' | 'speaking';
 
 export type PoseState =
@@ -315,7 +318,8 @@ export function createCharactersSystem(
   let manifest: VoiceManifest | null = null;
   const decodedBuffers = new Map<string, AudioBuffer>();
   let loadedCount = 0;
-  let banterTimer = 17;
+  let banterTimer = 26;
+  let autoSpeechCooldown = 14;
   let aiTickTimer = 0.08;
   let activeSpeakerId: CharacterId | null = null;
   let currentWeather: WeatherMode = 'storm';
@@ -323,6 +327,7 @@ export function createCharactersSystem(
   let pendingBanterTurns: BanterTurn[] = [];
   let banterGapTimer = 0;
   let lastBanterIdx = -1;
+  const recentKeys: string[] = [];
 
   const shadowGeo = new THREE.CircleGeometry(0.4, 14);
   const shadowMat = new THREE.MeshBasicMaterial({
@@ -528,25 +533,25 @@ export function createCharactersSystem(
 
         model.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
-            obj.castShadow = true;
+            obj.castShadow = false; // Crisp contact shadows under feet save ~15 shadow draw calls on Quest 3!
             obj.receiveShadow = true;
             const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
             for (const m of mats) {
               if (m instanceof THREE.MeshStandardMaterial) {
                 m.emissive.set('#000000');
                 m.emissiveIntensity = 0;
-                m.envMapIntensity = 0.24;
+                m.envMapIntensity = 0.22;
                 if (obj.name.includes('Eyeball')) {
                   m.roughness = 0.08;
                   m.metalness = 0.05;
                 } else if (obj.name.includes('Head') || obj.name.includes('Body')) {
-                  m.roughness = 0.56;
+                  m.roughness = 0.58;
                   m.metalness = 0.02;
-                  m.color.multiplyScalar(0.82);
+                  m.color.multiplyScalar(0.8);
                 } else if (obj.name.includes('outfit')) {
-                  m.roughness = 0.86;
+                  m.roughness = 0.88;
                   m.metalness = 0.02;
-                  m.color.multiplyScalar(0.75);
+                  m.color.multiplyScalar(0.74);
                 }
                 m.needsUpdate = true;
               }
@@ -631,6 +636,17 @@ export function createCharactersSystem(
     }
   };
 
+  const pickFreshClip = (id: CharacterId, baseId: string): [string, VoiceEntry] | null => {
+    const bucket = manifest?.[id];
+    if (!bucket) return null;
+    const candidates = Object.keys(bucket).filter((k) => k === baseId || k.startsWith(`${baseId}_v`));
+    if (candidates.length === 0) return null;
+    const fresh = candidates.filter((k) => !recentKeys.includes(`${id}:${k}`));
+    const chosenPool = fresh.length > 0 ? fresh : candidates;
+    const chosen = chosenPool[Math.floor(Math.random() * chosenPool.length)];
+    return [chosen, bucket[chosen]];
+  };
+
   const speakClip = (
     id: CharacterId,
     clipId: string,
@@ -638,12 +654,24 @@ export function createCharactersSystem(
     emotion?: NpcEmotion,
     priority: SpeechPriority = 'reaction',
   ) => {
-    const entry = manifest?.[id]?.[clipId];
+    // Enforce anti-repeat window for autonomous/banter/reaction lines (never suppress explicit player replies!)
+    if (!overrideText && priority !== 'player_reply' && priority !== 'story') {
+      if (recentKeys.includes(`${id}:${clipId}`) && !pickFreshClip(id, clipId)) return;
+    }
+    const picked = overrideText ? (manifest?.[id]?.[clipId] ? [clipId, manifest[id][clipId]] as [string, VoiceEntry] : null) : pickFreshClip(id, clipId);
+    const chosenKey = picked?.[0] ?? clipId;
+    const entry = picked?.[1] ?? null;
     const text = overrideText ?? entry?.text ?? '';
     if (!entry && !text) return;
 
+    if (priority !== 'player_reply' && priority !== 'story' && recentKeys.includes(`${id}:${chosenKey}`)) {
+      return;
+    }
+    recentKeys.push(`${id}:${chosenKey}`);
+    if (recentKeys.length > ANTI_REPEAT_WINDOW) recentKeys.shift();
+
     director.enqueue({
-      id: clipId,
+      id: chosenKey,
       speaker: id,
       priority,
       execute: (done) => {
@@ -1085,18 +1113,18 @@ export function createCharactersSystem(
       aimArmTarget(a, b.leftArm, 0.18, -0.96, 0.1);
       aimArmTarget(a, b.leftForeArm, 0.06, -0.86, 0.46);
     } else if (pose === 'talk_gesture' || isSpeaking) {
-      const g = Math.sin(elapsed * 4.4 + a.breathPhase) * 0.22 + lowAmp * 0.28;
-      aimArmTarget(a, b.rightArm, -0.24, -0.82, 0.52 + g * 0.2);
-      aimArmTarget(a, b.rightForeArm, 0.16, -0.18 + g * 0.55, 0.94);
-      aimArmTarget(a, b.leftArm, 0.22, -0.88, 0.38 - g * 0.12);
-      aimArmTarget(a, b.leftForeArm, -0.14, -0.32 - g * 0.35, 0.9);
+      const g = Math.sin(elapsed * 3.8 + a.breathPhase) * 0.14 + lowAmp * 0.16;
+      aimArmTarget(a, b.rightArm, -0.18, -0.88, 0.36 + g * 0.18);
+      aimArmTarget(a, b.rightForeArm, 0.14, -0.62 + g * 0.4, 0.74);
+      aimArmTarget(a, b.leftArm, 0.16, -0.94, 0.18 - g * 0.1);
+      aimArmTarget(a, b.leftForeArm, -0.1, -0.78 - g * 0.2, 0.56);
     } else {
-      const lSw = pose === 'walk' || pose === 'run' ? -swing * 0.62 : breath * 0.5;
-      const rSw = pose === 'walk' || pose === 'run' ? swing * 0.62 : -breath * 0.5;
-      aimArmTarget(a, b.leftArm, 0.16, -0.96, 0.1 + lSw);
-      aimArmTarget(a, b.leftForeArm, 0.05, -0.84, 0.44 + Math.max(0, lSw) * 0.55);
-      aimArmTarget(a, b.rightArm, -0.16, -0.96, 0.1 + rSw);
-      aimArmTarget(a, b.rightForeArm, -0.05, -0.84, 0.44 + Math.max(0, rSw) * 0.55);
+      const lSw = pose === 'walk' || pose === 'run' ? -swing * 0.52 : breath * 0.25;
+      const rSw = pose === 'walk' || pose === 'run' ? swing * 0.52 : -breath * 0.25;
+      aimArmTarget(a, b.leftArm, 0.13, -0.98, 0.04 + lSw);
+      aimArmTarget(a, b.leftForeArm, 0.06, -0.96, 0.14 + Math.max(0, lSw) * 0.32);
+      aimArmTarget(a, b.rightArm, -0.13, -0.98, 0.04 + rSw);
+      aimArmTarget(a, b.rightForeArm, -0.06, -0.96, 0.14 + Math.max(0, rSw) * 0.32);
     }
   };
 
@@ -1125,20 +1153,22 @@ export function createCharactersSystem(
         if (bd < ufoBeam.radius + 1.8 && a.action !== 'hide_in_booth') {
           const slot = SHACK_SLOTS[a.id];
           navigateTo(a.id, slot[0], slot[1], 'hide_in_booth');
-          if (a.beamShoutCooldown <= 0) {
-            a.beamShoutCooldown = 14;
+          if (autoSpeechCooldown <= 0 && a.beamShoutCooldown <= 0) {
+            autoSpeechCooldown = AUTO_SPEECH_COOLDOWN_SEC;
+            a.beamShoutCooldown = 32;
             speakClip(a.id, 'beam_panic', undefined, 'scared', 'reaction');
           }
           continue;
         }
       }
 
-      // Priority 3: Alien breach on main roof! Coordinate immediately, don't idle chat!
+      // Priority 3: Alien breach on main roof! Coordinate silently if speech cooldown active.
       if ((alienOnMainRoof || nearestAlienDist < 10.5) && nearestAlienPos) {
         const da = Math.hypot(a.position.x - nearestAlienPos.x, a.position.z - nearestAlienPos.z);
         if (da < 9.5) {
-          if (a.breachShoutCooldown <= 0) {
-            a.breachShoutCooldown = 18;
+          if (autoSpeechCooldown <= 0 && a.breachShoutCooldown <= 0) {
+            autoSpeechCooldown = AUTO_SPEECH_COOLDOWN_SEC;
+            a.breachShoutCooldown = 35;
             recordEvent(`${a.displayName} помітив(ла) прибульця за ${da.toFixed(1)} м!`);
             speakClip(a.id, 'roof_breach', undefined, 'scared', 'reaction');
           }
@@ -1165,44 +1195,49 @@ export function createCharactersSystem(
     const nowMs = performance.now();
     director.update(nowMs);
     const dt = Math.min(delta, 0.05);
+    if (autoSpeechCooldown > 0) autoSpeechCooldown -= dt;
 
     if (recentEvent) {
       recentEvent.ttl -= dt;
       if (recentEvent.ttl <= 0) recentEvent = null;
     }
 
-    // Play queued multi-turn banter cleanly one line at a time (interrupted by player replies)
     if (pendingBanterTurns.length > 0 && !director.isSpeaking()) {
       banterGapTimer -= dt;
       if (banterGapTimer <= 0) {
         const turn = pendingBanterTurns.shift()!;
-        banterGapTimer = 0.45;
+        banterGapTimer = 0.55;
         speakClip(turn.speaker, turn.clipId, undefined, turn.emotion, turn.priority ?? 'story');
       }
     }
 
-    // Autonomous movie-style banter when things are quiet & no alien is right on the main roof
+    // Varied movie-style banter gated behind strict 25s+ cooldown (zero repetition!)
     const dangerClose = nearestAlienDist < 10.5 || ufoBeam.active;
-    if (!dangerClose && loadedCount >= 3 && !director.isSpeaking() && pendingBanterTurns.length === 0) {
+    if (!dangerClose && autoSpeechCooldown <= 0 && loadedCount >= 3 && !director.isSpeaking() && pendingBanterTurns.length === 0) {
       banterTimer -= dt;
       if (banterTimer <= 0) {
-        banterTimer = 28 + Math.random() * 14;
-        lastBanterIdx = (lastBanterIdx + 1) % 3;
+        banterTimer = 30 + Math.random() * 14;
+        autoSpeechCooldown = AUTO_SPEECH_COOLDOWN_SEC;
+        lastBanterIdx = (lastBanterIdx + 1) % 4;
         if (lastBanterIdx === 0) {
           queueBanter([
             { speaker: 'yaroslav', clipId: 'car_worry', emotion: 'scared', priority: 'banter' },
             { speaker: 'viktor', clipId: 'equipment', emotion: 'angry', priority: 'reaction' },
-            { speaker: 'zhenya', clipId: 'argue_viktor', emotion: 'warm', priority: 'reaction' },
           ]);
         } else if (lastBanterIdx === 1) {
           queueBanter([
             { speaker: 'zhenya', clipId: 'cold_shiver', emotion: 'neutral', priority: 'banter' },
-            { speaker: 'yaroslav', clipId: 'stealth_whisper', emotion: 'scared', priority: 'reaction' },
+            { speaker: 'yaroslav', clipId: 'rain_chat', emotion: 'neutral', priority: 'reaction' },
           ]);
-        } else {
+        } else if (lastBanterIdx === 2) {
           queueBanter([
             { speaker: 'viktor', clipId: 'banter_viktor', emotion: 'angry', priority: 'banter' },
             { speaker: 'zhenya', clipId: 'banter_zhenya', emotion: 'warm', priority: 'reaction' },
+          ]);
+        } else {
+          queueBanter([
+            { speaker: 'zhenya', clipId: 'idle_chat', emotion: 'warm', priority: 'banter' },
+            { speaker: 'yaroslav', clipId: 'idle_chat', emotion: 'neutral', priority: 'reaction' },
           ]);
         }
       }
@@ -1501,20 +1536,20 @@ export function createCharactersSystem(
         physics.moveGrabbedProp(a.heldProp, _tmpVec);
       }
 
-      // Multi-band ARKit Lip-Sync
+      // Natural subtle ARKit Lip-Sync (strictly clamped 0.0–0.30 jawOpen, zero gaping mouths!)
       let lowAmp = 0;
       let midAmp = 0;
       let highAmp = 0;
-      const isSpeaking = audioPlaying || nowMs < a.speakingClipEnd;
+      const isSpeaking = audioPlaying;
       if (isSpeaking) {
         a.analyser.getByteFrequencyData(a.analyserData);
         let lSum = 0, mSum = 0, hSum = 0;
         for (let i = 1; i < 6; i++) lSum += a.analyserData[i];
         for (let i = 6; i < 18; i++) mSum += a.analyserData[i];
         for (let i = 18; i < 40; i++) hSum += a.analyserData[i];
-        lowAmp = Math.min(1, (lSum / (5 * 255)) * 2.8 + 0.08);
-        midAmp = Math.min(1, (mSum / (12 * 255)) * 3.1);
-        highAmp = Math.min(1, (hSum / (22 * 255)) * 4.2);
+        lowAmp = Math.min(1, Math.max(0, (lSum / (5 * 255)) * 1.45 - 0.05));
+        midAmp = Math.min(1, Math.max(0, (mSum / (12 * 255)) * 1.35 - 0.04));
+        highAmp = Math.min(1, Math.max(0, (hSum / (22 * 255)) * 1.25 - 0.04));
       }
 
       // Priority pose selection across 36 states
@@ -1548,47 +1583,60 @@ export function createCharactersSystem(
       // Head pitch/yaw/roll with Euphoria spring velocity added!
       const isListeningToOther = activeSpeakerId !== null && activeSpeakerId !== a.id;
       const headPitch =
-        (pose === 'point_ufo' || pose === 'look_sky' ? -0.44 :
-         pose === 'flinch' ? -0.26 :
-         pose === 'inspect_console' ? 0.24 :
-         isSpeaking ? -lowAmp * 0.12 :
-         isListeningToOther ? Math.sin(elapsed * 2.6 + a.id.length) * 0.08 :
-         Math.sin(elapsed * 0.7 + a.breathPhase) * 0.07) + a.headHitPitch;
-      const headRoll = (isListeningToOther && a.id === 'viktor' && activeSpeakerId === 'zhenya' ? 0.18 : 0) + a.headHitRoll;
-      const headYaw = moving ? 0 : Math.sin(elapsed * 0.45 + a.id.length) * 0.12;
+        (pose === 'point_ufo' || pose === 'look_sky' ? -0.4 :
+         pose === 'flinch' ? -0.22 :
+         pose === 'inspect_console' ? 0.22 :
+         isSpeaking ? -lowAmp * 0.08 :
+         isListeningToOther ? Math.sin(elapsed * 2.4 + a.id.length) * 0.06 :
+         Math.sin(elapsed * 0.65 + a.breathPhase) * 0.05) + a.headHitPitch;
+      const headRoll = (isListeningToOther && a.id === 'viktor' && activeSpeakerId === 'zhenya' ? 0.14 : 0) + a.headHitRoll;
+      const headYaw = moving ? 0 : Math.sin(elapsed * 0.4 + a.id.length) * 0.1;
       setEulerTarget(a, a.bones.head, headPitch, headYaw, headRoll);
 
       a.targetQuats.forEach((tgtQ, bone) => {
         bone.quaternion.slerp(tgtQ, slerpAlpha);
       });
 
-      // ARKit morph targets
-      const wantSquint = a.blindedTimer > 0 || a.reactionPose === 'flinch' || a.reactionPose === 'cough_foam' || a.knockdownTimer > 0 ? 0.86 : 0;
-      a.squintValue = THREE.MathUtils.lerp(a.squintValue, wantSquint, 0.3);
+      // Strict ARKit facial blendshapes: jawOpen <= 0.30, forced 0.0 when silent!
+      const wantSquint = a.blindedTimer > 0 || a.reactionPose === 'flinch' || a.reactionPose === 'cough_foam' || a.knockdownTimer > 0 ? 0.72 : 0;
+      a.squintValue = THREE.MathUtils.lerp(a.squintValue, wantSquint, 0.25);
       setMorph(a, 'eyeBlinkLeft', a.blinkValue);
       setMorph(a, 'eyeBlinkRight', a.blinkValue);
       setMorph(a, 'eyeSquintLeft', a.squintValue);
       setMorph(a, 'eyeSquintRight', a.squintValue);
-      setMorph(a, 'jawOpen', a.inBeam ? 0.72 : lowAmp * 0.92);
-      setMorph(a, 'mouthLowerDownLeft', lowAmp * 0.35);
-      setMorph(a, 'mouthLowerDownRight', lowAmp * 0.35);
-      setMorph(a, 'mouthFunnel', midAmp * 0.62);
-      setMorph(a, 'mouthPucker', midAmp * 0.38);
-      setMorph(a, 'mouthStretchLeft', highAmp * 0.55);
-      setMorph(a, 'mouthStretchRight', highAmp * 0.55);
-      setMorph(a, 'mouthUpperUpLeft', highAmp * 0.25);
-      setMorph(a, 'mouthUpperUpRight', highAmp * 0.25);
 
-      const isWarm = a.emotion === 'warm' || a.emotion === 'happy';
+      if (isSpeaking) {
+        setMorph(a, 'jawOpen', Math.min(0.3, lowAmp * 0.3));
+        setMorph(a, 'mouthLowerDownLeft', lowAmp * 0.12);
+        setMorph(a, 'mouthLowerDownRight', lowAmp * 0.12);
+        setMorph(a, 'mouthFunnel', midAmp * 0.26);
+        setMorph(a, 'mouthPucker', midAmp * 0.14);
+        setMorph(a, 'mouthStretchLeft', highAmp * 0.18);
+        setMorph(a, 'mouthStretchRight', highAmp * 0.18);
+        setMorph(a, 'mouthUpperUpLeft', highAmp * 0.08);
+        setMorph(a, 'mouthUpperUpRight', highAmp * 0.08);
+      } else {
+        setMorph(a, 'jawOpen', 0);
+        setMorph(a, 'mouthLowerDownLeft', 0);
+        setMorph(a, 'mouthLowerDownRight', 0);
+        setMorph(a, 'mouthFunnel', 0);
+        setMorph(a, 'mouthPucker', 0);
+        setMorph(a, 'mouthStretchLeft', 0);
+        setMorph(a, 'mouthStretchRight', 0);
+        setMorph(a, 'mouthUpperUpLeft', 0);
+        setMorph(a, 'mouthUpperUpRight', 0);
+      }
+
+      const isWarm = isSpeaking && (a.emotion === 'warm' || a.emotion === 'happy');
       const isScared = a.emotion === 'scared' || a.emotion === 'surprised' || a.inBeam;
       const isAngry = a.emotion === 'angry' || a.emotion === 'suspicious' || a.blindedTimer > 0;
-      setMorph(a, 'mouthSmileLeft', isWarm ? 0.56 : 0);
-      setMorph(a, 'mouthSmileRight', isWarm ? 0.56 : 0);
-      setMorph(a, 'browInnerUp', isScared ? 0.78 : isSpeaking ? lowAmp * 0.35 : 0);
-      setMorph(a, 'browOuterUpLeft', isSpeaking ? midAmp * 0.25 : 0);
-      setMorph(a, 'browOuterUpRight', isSpeaking ? midAmp * 0.25 : 0);
-      setMorph(a, 'eyeWideLeft', isScared ? 0.62 : 0);
-      setMorph(a, 'eyeWideRight', isScared ? 0.62 : 0);
+      setMorph(a, 'mouthSmileLeft', isWarm ? 0.24 : 0);
+      setMorph(a, 'mouthSmileRight', isWarm ? 0.24 : 0);
+      setMorph(a, 'browInnerUp', isScared ? 0.42 : isSpeaking ? lowAmp * 0.22 : 0);
+      setMorph(a, 'browOuterUpLeft', isSpeaking ? midAmp * 0.16 : 0);
+      setMorph(a, 'browOuterUpRight', isSpeaking ? midAmp * 0.16 : 0);
+      setMorph(a, 'eyeWideLeft', isScared ? 0.35 : 0);
+      setMorph(a, 'eyeWideRight', isScared ? 0.35 : 0);
       setMorph(a, 'browDownLeft', isAngry ? 0.78 : 0);
       setMorph(a, 'browDownRight', isAngry ? 0.78 : 0);
       setMorph(a, 'mouthFrownLeft', isAngry ? 0.45 : 0);

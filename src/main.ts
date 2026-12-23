@@ -12,7 +12,7 @@ import { createPhysicsWorld, type PhysicsProp } from './physics';
 import { createPlayerAvatar } from './playerAvatar';
 import { createStoryDirector } from './story';
 import { createProceduralTextures } from './textures';
-import type { DifficultyId, GameMode, RadioSubtitle, UfoBeamState } from './types';
+import type { DifficultyId, GameMode, PostureMode, RadioSubtitle, UfoBeamState } from './types';
 import { createRealisticUfo } from './ufo';
 import { createWaterStreamSystem } from './water';
 import { createWeatherSystem } from './weather';
@@ -64,6 +64,9 @@ async function bootstrap(): Promise<void> {
   const entryOverlay = document.getElementById('entry-overlay') as HTMLDivElement;
   const modeStoryBtn = document.getElementById('mode-story-btn') as HTMLButtonElement;
   const modeSandboxBtn = document.getElementById('mode-sandbox-btn') as HTMLButtonElement;
+  const postureStandBtn = document.getElementById('posture-standing-btn') as HTMLButtonElement;
+  const postureSitBtn = document.getElementById('posture-sitting-btn') as HTMLButtonElement;
+  const postureLieBtn = document.getElementById('posture-lying-btn') as HTMLButtonElement;
   const enterVrBtn = document.getElementById('enter-vr-btn') as HTMLButtonElement;
   const hudVrBtn = document.getElementById('hud-vr-btn') as HTMLButtonElement;
   const startScreenBtn = document.getElementById('start-screen-btn') as HTMLButtonElement;
@@ -124,7 +127,7 @@ async function bootstrap(): Promise<void> {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 1.15;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.xr.enabled = true;
@@ -133,8 +136,8 @@ async function bootstrap(): Promise<void> {
   }
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#080c13');
-  scene.fog = new THREE.FogExp2('#0d121a', 0.0082);
+  scene.background = new THREE.Color('#070b12');
+  scene.fog = new THREE.FogExp2('#090e17', 0.0155);
 
   const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 600);
   camera.position.set(0.35, 1.72, 3.65);
@@ -270,12 +273,8 @@ async function bootstrap(): Promise<void> {
   storyRef = story;
 
   const updateStoryUi = (stage: string, objectiveText: string | null) => {
-    if (gameMode !== 'story' || !objectiveText || !entryOverlay.hidden) {
-      objectivePill.hidden = true;
-    } else {
-      objectivePill.textContent = objectiveText;
-      objectivePill.hidden = false;
-    }
+    objectivePill.textContent = objectiveText ?? '';
+    objectivePill.hidden = gameMode !== 'story' || !objectiveText || !entryOverlay.hidden;
 
     if (gameMode === 'story' && stage === 'act_5_finale') {
       choiceOverlay.hidden = false;
@@ -316,6 +315,8 @@ async function bootstrap(): Promise<void> {
     applyGameMode('sandbox');
   });
 
+  let currentPosture: PostureMode = 'standing';
+
   const applyGameMode = (next: GameMode) => {
     gameMode = next;
     modeStoryBtn.classList.toggle('is-active', next === 'story');
@@ -326,11 +327,12 @@ async function bootstrap(): Promise<void> {
     } else {
       story.stop();
       objectivePill.hidden = true;
-      ufo.setBehavior('patrol');
-      aliens.spawnSquad(false);
+      env.setRooftopLightsOn(true);
+      ufo.setBehavior('hidden');
+      aliens.hideAll();
       env.setBeaconState('ready');
     }
-    holoPanel.updateState(gameMode, physics.getDifficulty(), weather.getMode());
+    holoPanel.updateState(gameMode, physics.getDifficulty(), weather.getMode(), currentPosture);
     syncHud();
   };
 
@@ -364,6 +366,7 @@ async function bootstrap(): Promise<void> {
       showSubtitle({ speaker: 'СИСТЕМА', text: 'Не вдалося зв’язатися з ШІ — спробуй ще раз.', ttl: 3.5 });
       return;
     }
+    story.notifyPlayerTalked();
     characters.commandAction(res.target_character, res.action, res.target_object, res.emotion);
     if (res.audio_base64) {
       characters.speakAudioBase64(res.target_character, res.audio_base64, res.reply, res.emotion);
@@ -459,6 +462,10 @@ async function bootstrap(): Promise<void> {
       case 'hardcore':
         physics.setDifficulty(action);
         break;
+      case 'posture_standing': applyPosture('standing'); break;
+      case 'posture_sitting': applyPosture('sitting'); break;
+      case 'posture_lying': applyPosture('lying'); break;
+      case 'recenter_view': xrRig.recenterView(); break;
       case 'spawn_water': physics.spawnDynamicProp('water_bottle', _spawnPos); break;
       case 'spawn_cloth': cloth.spawnCloth(`spawned_rag_${Date.now()}`, 'rag', _spawnPos.clone()); break;
       case 'spawn_soft': physics.spawnDynamicProp('gel_ball', _spawnPos); break;
@@ -486,7 +493,7 @@ async function bootstrap(): Promise<void> {
         audio.setWeather(w);
         characters.setWeatherMode(w);
         weatherBtn.textContent = w === 'storm' ? 'ЗЛИВА' : 'ШТИЛЬ';
-        holoPanel.updateState(gameMode, physics.getDifficulty(), w);
+        holoPanel.updateState(gameMode, physics.getDifficulty(), w, currentPosture);
         break;
       }
     }
@@ -504,7 +511,15 @@ async function bootstrap(): Promise<void> {
     onHoloAction: handleHoloAction,
     onBeaconPressed: () => story.onBeaconPressed(),
     onToggleMenu: toggleMenuPanel,
-    onToggleMic: () => void toggleVad(),
+    onPttStart: () => void handlePttStart(),
+    onPttStop: () => void handlePttStop(),
+    onPostureChange: (mode) => {
+      currentPosture = mode;
+      postureStandBtn.classList.toggle('is-active', mode === 'standing');
+      postureSitBtn.classList.toggle('is-active', mode === 'sitting');
+      postureLieBtn.classList.toggle('is-active', mode === 'lying');
+      holoPanel.updateState(gameMode, physics.getDifficulty(), weather.getMode(), mode);
+    },
     onSessionChange: (presenting) => {
       entryOverlay.hidden = presenting;
       topHud.hidden = presenting;
@@ -516,6 +531,15 @@ async function bootstrap(): Promise<void> {
   });
   xrPulseRef.fn = xrRig.pulseHand;
   scene.add(xrRig.playerRig);
+
+  const applyPosture = (mode: PostureMode) => {
+    currentPosture = mode;
+    postureStandBtn.classList.toggle('is-active', mode === 'standing');
+    postureSitBtn.classList.toggle('is-active', mode === 'sitting');
+    postureLieBtn.classList.toggle('is-active', mode === 'lying');
+    xrRig.setPosture(mode);
+    holoPanel.updateState(gameMode, physics.getDifficulty(), weather.getMode(), mode);
+  };
 
   const keys = new Set<string>();
 
@@ -529,23 +553,26 @@ async function bootstrap(): Promise<void> {
   };
 
   applyGameMode('story');
-  ufo.setBehavior('patrol');
+  applyPosture('standing');
 
   modeStoryBtn.addEventListener('click', () => applyGameMode('story'));
   modeSandboxBtn.addEventListener('click', () => applyGameMode('sandbox'));
+  postureStandBtn.addEventListener('click', () => applyPosture('standing'));
+  postureSitBtn.addEventListener('click', () => applyPosture('sitting'));
+  postureLieBtn.addEventListener('click', () => applyPosture('lying'));
 
   const enterScreenMode = () => {
     audio.unlock();
     entryOverlay.hidden = true;
     topHud.hidden = false;
     bottomHud.hidden = false;
-    if (gameMode === 'story') {
+    if (gameMode === 'story' && objectivePill.textContent) {
       objectivePill.hidden = false;
     }
   };
   const triggerVr = async () => {
     audio.unlock();
-    const micOk = await npcBrain.setVadEnabled(true);
+    const micOk = await npcBrain.requestMicrophonePermission();
     syncVadUi();
     if (!micOk) {
       xrStatus.textContent = 'Мікрофон вимкнено — гра запуститься без голосового керування.';
@@ -933,7 +960,7 @@ async function bootstrap(): Promise<void> {
       anyExtinguisherOn ||
       loudPulseTimer > 0;
 
-    story.update(dt, showSubtitle, updateStoryUi);
+    story.update(dt, playerPos.z, showSubtitle, updateStoryUi);
     if (activeSub) {
       activeSub.ttl -= dt;
       if (activeSub.ttl <= 0) showSubtitle(null);
@@ -1031,7 +1058,12 @@ async function bootstrap(): Promise<void> {
       presenting, ht.leftPos, ht.leftQuat, ht.rightPos, ht.rightQuat, ht.leftFingers, ht.rightFingers,
     );
 
-    watch.updateDisplay(npcBrain.getMicLevel(), npcBrain.getStatus(), playerCrouching, playerSprinting);
+    watch.updateDisplay(
+      npcBrain.getMicLevel(),
+      npcBrain.getStatus(),
+      npcBrain.getDiagDetail(),
+      gameMode === 'story' ? story.getShortObjective() : 'Вільна гра',
+    );
 
     if (nowMs - lastHudMs > 120) {
       lastHudMs = nowMs;

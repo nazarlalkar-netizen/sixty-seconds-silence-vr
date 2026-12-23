@@ -11,23 +11,26 @@ export interface StoryDirectorHandle {
   stop: () => void;
   isActive: () => boolean;
   getStage: () => StoryStage;
+  getShortObjective: () => string;
   onBeaconPressed: () => void;
   onChoice: (choice: 'transmit' | 'escape') => void;
   notifyDistraction: () => void;
+  notifyPlayerTalked: () => void;
   update: (
     delta: number,
+    playerZ: number,
     onSubtitle: (sub: RadioSubtitle | null) => void,
     onStageUi: (stage: StoryStage, objectiveText: string | null) => void,
   ) => void;
 }
 
 /**
- * 5-act time-free VR thriller story («Перший контакт VR»):
- * 1. act_1_arrival  — Banter on the wet roof (Viktor's gear, Yaroslav's car, Zhenya's irony)
- * 2. act_2_ufo      — Radio crackle, lightning, monolithic UFO emerges & scans, run to shack
- * 3. act_3_breach   — Aliens breach onto the main roof hunting sound; crouch-stealth / distract
- * 4. act_4_power    — Carry heavy energy battery to the helipad transmitter under cover
- * 5. act_5_finale   — Climax choice: ЗАПУСТИТИ ПЕРЕДАВАЧ or ПРИКРИТИ КОМАНДУ -> Ending -> Complete
+ * Paced, crystal-clear 5-act VR thriller («Перший контакт VR»):
+ * Act 1 (0–1 min, ZERO aliens, ZERO UFO!): calm atmospheric intro; talk to team or check parapet.
+ * Act 2 (UFO emerges): lights flicker & die, thunder, colossal UFO drifts out behind clouds.
+ * Act 3 (First Contact): beam sweeps helipad, ONE eerie scout alien appears; crouch / turn off flashlight / distract.
+ * Act 4 (Power): carry battery case across bridge to emergency transmitter console.
+ * Act 5 (Finale): dramatic climax choice under UFO beam -> ending -> replay / sandbox.
  */
 export function createStoryDirector(
   ufo: UfoHandle,
@@ -42,27 +45,39 @@ export function createStoryDirector(
   let stage: StoryStage = 'act_1_arrival';
   let timer = 0;
   let step = 0;
+  let playerTalked = false;
   let playerDistracted = false;
   let uiPendingSync = false;
 
   const getObjectiveText = (s: StoryStage): string | null => {
     switch (s) {
       case 'act_1_arrival':
-        return 'АКТ 1 · Перед бурею: поговори з командою або оглянь дах';
+        return 'Поговори з Женею або перевір дивний сигнал біля парапету (попереду)';
       case 'act_2_ufo':
-        return 'АКТ 2 · Тінь у хмарах: ховайся у технічну будку від променя!';
+        return 'Світло зникло! Глянь на небо — і заходь у технічну будку';
       case 'act_3_breach':
-        return 'АКТ 3 · Прорив на дах: присідай (B / C) і відволікай мисливців шашкою чи піною!';
+        return 'На сусідньому даху ОДИН прибулець: присядь (B/C) або відволічи його предметом';
       case 'act_4_power':
-        return 'АКТ 4 · Перенеси важку батарею до передавача на майданчику (або натисни кнопку)';
+        return 'Перенеси кейс-акумулятор через міст до передавача на майданчику';
       case 'act_5_finale':
-        return 'АКТ 5 · Перший контакт: зроби фінальний вибір!';
+        return 'Фінальний вибір: запусти передавач або прикрий команду!';
       case 'ending_transmit':
-        return 'ФІНАЛ · Сигнал прорвав тишу — об’єкт відступив';
+        return 'Сигнал пішов — об’єкт відступив у хмари';
       case 'ending_escape':
-        return 'ФІНАЛ · Команда врятована';
+        return 'Команда врятована';
       default:
         return null;
+    }
+  };
+
+  const getShortObjective = (): string => {
+    switch (stage) {
+      case 'act_1_arrival': return 'Іди до парапету';
+      case 'act_2_ufo': return 'Заходь у будку';
+      case 'act_3_breach': return 'Стелс / відволічи';
+      case 'act_4_power': return 'Акум. -> передавач';
+      case 'act_5_finale': return 'Фінальний вибір';
+      default: return 'Вільна гра';
     }
   };
 
@@ -73,40 +88,42 @@ export function createStoryDirector(
     uiPendingSync = !onStageUi;
 
     if (next === 'act_1_arrival') {
+      env.setRooftopLightsOn(true);
       ufo.setBehavior('hidden');
       aliens.hideAll();
       env.setBeaconState('idle');
-      audio.setStoryTension(0.18);
+      audio.setStoryTension(0.14);
     } else if (next === 'act_2_ufo') {
-      audio.setStoryTension(0.6);
+      env.setRooftopLightsOn(false);
+      audio.setStoryTension(0.58);
       audio.playRadioCrackle();
       audio.playBraam();
       triggerLightning();
       ufo.setBehavior('patrol');
-      characters.recordEvent('З’явилося колосальне НЛО над дахом!');
+      characters.recordEvent('Світло на даху згасло — із хмар вийшло гігантське НЛО!');
     } else if (next === 'act_3_breach') {
       ufo.setBehavior('scan');
-      aliens.spawnSquad(true);
-      aliens.sendToMainRoof();
-      audio.setStoryTension(0.86);
+      aliens.spawnSingleOnHelipad(); // ONE eerie scout first — zero instant chaos!
+      audio.setStoryTension(0.8);
       audio.playBraam();
-      characters.recordEvent('Прибульці прорвалися на головний дах і шукають звук!');
+      characters.recordEvent('На сусідньому даху з’явився один розвідник прибульців.');
     } else if (next === 'act_4_power') {
       env.setBeaconState('ready');
-      audio.setStoryTension(0.92);
-      characters.recordEvent('Потрібно донести важку енергобатарею до передавача.');
+      audio.setStoryTension(0.88);
+      characters.recordEvent('Треба принести кейс-акумулятор до передавача.');
     } else if (next === 'act_5_finale') {
       ufo.setBehavior('flyover');
       audio.setStoryTension(1.0);
       audio.playBraam();
       triggerLightning();
-      characters.recordEvent('Фінальний проліт НЛО — треба обрати: передавач чи прикриття команди!');
+      characters.recordEvent('Фінальний проліт НЛО!');
     } else if (next === 'ending_transmit') {
+      env.setRooftopLightsOn(true);
       env.setBeaconState('active');
       ufo.setBehavior('hidden');
       aliens.hideAll();
       audio.playBraam();
-      audio.setStoryTension(0.2);
+      audio.setStoryTension(0.18);
       characters.clearSpeech();
       characters.queueBanter([
         { speaker: 'zhenya', clipId: 'ending_transmit', emotion: 'happy', priority: 'story' },
@@ -116,11 +133,12 @@ export function createStoryDirector(
       characters.navigateTo('yaroslav', 1.2, -2.4);
       characters.navigateTo('viktor', 2.4, -1.6);
     } else if (next === 'ending_escape') {
+      env.setRooftopLightsOn(true);
       env.setBeaconState('active');
       ufo.setBehavior('hidden');
       aliens.hideAll();
       audio.playBraam();
-      audio.setStoryTension(0.22);
+      audio.setStoryTension(0.2);
       characters.clearSpeech();
       characters.queueBanter([
         { speaker: 'zhenya', clipId: 'ending_escape', emotion: 'warm', priority: 'story' },
@@ -136,6 +154,7 @@ export function createStoryDirector(
 
   const start = () => {
     active = true;
+    playerTalked = false;
     playerDistracted = false;
     characters.clearSpeech();
     enterStage('act_1_arrival');
@@ -143,23 +162,19 @@ export function createStoryDirector(
 
   const stop = () => {
     active = false;
-    audio.setStoryTension(0.45);
+    env.setRooftopLightsOn(true);
+    audio.setStoryTension(0.35);
   };
 
   const onChoice = (choice: 'transmit' | 'escape') => {
     if (!active) return;
-    if (stage === 'act_5_finale') {
-      enterStage(choice === 'transmit' ? 'ending_transmit' : 'ending_escape');
-    }
+    if (stage === 'act_5_finale') enterStage(choice === 'transmit' ? 'ending_transmit' : 'ending_escape');
   };
 
   const onBeaconPressed = () => {
     if (!active) return;
-    if (stage === 'act_3_breach' || stage === 'act_4_power') {
-      enterStage('act_5_finale');
-    } else if (stage === 'act_5_finale') {
-      enterStage('ending_transmit');
-    }
+    if (stage === 'act_3_breach' || stage === 'act_4_power') enterStage('act_5_finale');
+    else if (stage === 'act_5_finale') enterStage('ending_transmit');
   };
 
   const batteryDistToBeacon = (): number => {
@@ -170,6 +185,7 @@ export function createStoryDirector(
 
   const update = (
     delta: number,
+    playerZ: number,
     _onSubtitle: (sub: RadioSubtitle | null) => void,
     onStageUi: (stage: StoryStage, objectiveText: string | null) => void,
   ) => {
@@ -183,20 +199,19 @@ export function createStoryDirector(
     timer += Math.min(delta, 0.05);
 
     if (stage === 'act_1_arrival') {
-      if (step === 0 && timer >= 0.8) {
+      if (step === 0 && timer >= 1.5) {
         step = 1;
         characters.navigateTo('viktor', 4.5, -2.4, 'idle');
-        characters.navigateTo('yaroslav', -4.8, -5.8, 'idle');
+        characters.navigateTo('yaroslav', -4.2, -5.0, 'idle');
         characters.queueBanter([
           { speaker: 'zhenya', clipId: 'story_s1_intro', emotion: 'warm', priority: 'story' },
           { speaker: 'viktor', clipId: 'story_s1_grumble', emotion: 'angry', priority: 'story' },
-          { speaker: 'yaroslav', clipId: 'story_s1_car', emotion: 'scared', priority: 'story' },
         ]);
-      } else if (step === 1 && timer >= 19.0) {
+      } else if (step === 1 && (playerZ < -4.2 || (playerTalked && timer >= 20) || timer >= 42)) {
         enterStage('act_2_ufo', onStageUi);
       }
     } else if (stage === 'act_2_ufo') {
-      if (step === 0 && timer >= 0.6) {
+      if (step === 0 && timer >= 0.8) {
         step = 1;
         characters.commandAction('zhenya', 'point_at_ufo', null, 'scared');
         characters.commandAction('yaroslav', 'point_at_ufo', null, 'scared');
@@ -204,38 +219,37 @@ export function createStoryDirector(
           { speaker: 'zhenya', clipId: 'ufo_appear', emotion: 'scared', priority: 'story' },
           { speaker: 'viktor', clipId: 'story_s2_refuse', emotion: 'angry', priority: 'story' },
         ]);
-      } else if (step === 1 && timer >= 10.5) {
+      } else if (step === 1 && timer >= 11.5) {
         step = 2;
         characters.commandAction('zhenya', 'hide_in_booth', null, 'scared');
         characters.commandAction('yaroslav', 'hide_in_booth', null, 'scared');
         characters.commandAction('viktor', 'hide_in_booth', null, 'scared');
-      } else if (step === 2 && timer >= 16.0) {
+      } else if (step === 2 && timer >= 19.0) {
         enterStage('act_3_breach', onStageUi);
       }
     } else if (stage === 'act_3_breach') {
-      if (step === 0 && timer >= 0.8) {
+      if (step === 0 && timer >= 1.0) {
         step = 1;
         characters.queueBanter([
-          { speaker: 'zhenya', clipId: 'story_s3_coord', emotion: 'scared', priority: 'story' },
+          { speaker: 'zhenya', clipId: 'stealth_whisper', emotion: 'scared', priority: 'story' },
           { speaker: 'yaroslav', clipId: 'story_s3_hint', emotion: 'surprised', priority: 'story' },
         ]);
-      } else if (step === 1 && (playerDistracted || timer >= 22.0)) {
+      } else if (step === 1 && (playerDistracted || timer >= 28.0)) {
         enterStage('act_4_power', onStageUi);
       }
     } else if (stage === 'act_4_power') {
-      if (step === 0 && timer >= 0.6) {
+      if (step === 0 && timer >= 0.8) {
         step = 1;
         characters.speakClip('zhenya', 'story_s4_battery', undefined, 'warm', 'story');
         characters.navigateTo('yaroslav', -2.6, -24.8);
-      } else if (step === 1 && (batteryDistToBeacon() < 2.8 || timer >= 28.0)) {
+      } else if (step === 1 && (batteryDistToBeacon() < 2.8 || timer >= 36.0)) {
         enterStage('act_5_finale', onStageUi);
       }
     } else if (stage === 'act_5_finale') {
-      if (step === 0 && timer >= 0.5) {
+      if (step === 0 && timer >= 0.6) {
         step = 1;
         characters.queueBanter([
           { speaker: 'viktor', clipId: 'story_s5_help', emotion: 'surprised', priority: 'story' },
-          { speaker: 'yaroslav', clipId: 'story_s5_final', emotion: 'scared', priority: 'story' },
           { speaker: 'zhenya', clipId: 'story_s5_final', emotion: 'warm', priority: 'story' },
         ]);
       }
@@ -249,11 +263,11 @@ export function createStoryDirector(
     stop,
     isActive: () => active,
     getStage: () => stage,
+    getShortObjective,
     onBeaconPressed,
     onChoice,
-    notifyDistraction: () => {
-      playerDistracted = true;
-    },
+    notifyDistraction: () => { playerDistracted = true; },
+    notifyPlayerTalked: () => { playerTalked = true; },
     update,
   };
 }

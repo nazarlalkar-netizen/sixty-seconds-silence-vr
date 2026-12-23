@@ -9,9 +9,7 @@ interface AlienRig {
   root: THREE.Group;
   contactShadow: THREE.Mesh;
   pelvis: THREE.Group;
-  spine1: THREE.Group;
-  spine2: THREE.Group;
-  spine3: THREE.Group;
+  torso: THREE.Group;
   neck: THREE.Group;
   head: THREE.Group;
   leftUpperArm: THREE.Group;
@@ -20,10 +18,8 @@ interface AlienRig {
   rightForeArm: THREE.Group;
   leftThigh: THREE.Group;
   leftShin: THREE.Group;
-  leftFoot: THREE.Group;
   rightThigh: THREE.Group;
   rightShin: THREE.Group;
-  rightFoot: THREE.Group;
   pos: THREE.Vector3;
   navPath: THREE.Vector2[];
   mode: AlienMode;
@@ -43,6 +39,7 @@ interface AlienRig {
 
 export interface AliensHandle {
   group: THREE.Group;
+  spawnSingleOnHelipad: () => void;
   spawnSquad: (invadeMainRoof?: boolean) => void;
   sendToMainRoof: () => void;
   hideAll: () => void;
@@ -66,7 +63,7 @@ export interface AliensHandle {
   dispose: () => void;
 }
 
-// Full-map roaming nodes (helipad, bridge, main roof, shack doorway, lower terrace!)
+const KEEP_OUT_RADIUS = 1.5; // Hard keep-out distance so alien NEVER clips inside player's camera!
 const HUNT_POINTS: [number, number][] = [
   [0.0, -27.5],
   [-4.2, -25.2],
@@ -74,19 +71,17 @@ const HUNT_POINTS: [number, number][] = [
   [0.0, -13.5],
   [0.0, -7.8],
   [-0.4, -2.0],
-  [0.9, 4.0], // peering into shack doorway!
-  [3.6, 4.0], // entering shack!
+  [0.9, 4.0],
   [-4.8, -1.8],
-  [-12.2, 0.5], // lower terrace!
+  [-12.2, 0.5],
   [2.8, -3.2],
-  [-0.6, 3.6],
 ];
 
 const _toGoal = new THREE.Vector3();
 const _toAlien = new THREE.Vector3();
 const _tmpOut = new THREE.Vector3();
 
-function buildArticulatedAlien(
+function buildOrganicAlien(
   index: number,
   skinMat: THREE.Material,
   eyeMat: THREE.Material,
@@ -95,111 +90,94 @@ function buildArticulatedAlien(
 ): AlienRig {
   const track = <T extends THREE.BufferGeometry>(g: T): T => { geos.push(g); return g; };
   const root = new THREE.Group();
-  root.name = `alien_hunter_${index}`;
+  root.name = `alien_stalker_${index}`;
 
-  const contactShadow = new THREE.Mesh(track(new THREE.CircleGeometry(0.46, 14)), shadowMat);
+  const contactShadow = new THREE.Mesh(track(new THREE.CircleGeometry(0.46, 12)), shadowMat);
   contactShadow.rotation.x = -Math.PI / 2;
   contactShadow.position.y = 0.015;
   root.add(contactShadow);
 
+  // Smooth slender organic humanoid proportions (~2.02m, zero boxy jaws or neon stripes!)
   const pelvis = new THREE.Group();
-  pelvis.position.y = 1.06;
-  const pMesh = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.088, 0.14, 4, 8)), skinMat);
+  pelvis.position.y = 1.04;
+  const pMesh = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.088, 0.13, 6, 10)), skinMat);
   pMesh.rotation.z = Math.PI / 2;
-  pMesh.castShadow = true;
   pelvis.add(pMesh);
   root.add(pelvis);
 
-  const spine1 = new THREE.Group();
-  spine1.position.y = 0.08;
-  const s1m = new THREE.Mesh(track(new THREE.CylinderGeometry(0.08, 0.068, 0.22, 8)), skinMat);
-  s1m.position.y = 0.11; spine1.add(s1m);
-  pelvis.add(spine1);
-
-  const spine2 = new THREE.Group();
-  spine2.position.y = 0.22;
-  const s2m = new THREE.Mesh(track(new THREE.CylinderGeometry(0.145, 0.08, 0.28, 10)), skinMat);
-  s2m.position.y = 0.14; s2m.scale.set(1.12, 1, 0.78); s2m.castShadow = true; spine2.add(s2m);
-  for (let r = 0; r < 3; r++) {
-    const fin = new THREE.Mesh(track(new THREE.BoxGeometry(0.025, 0.06, 0.095)), skinMat);
-    fin.position.set(0, 0.06 + r * 0.09, -0.115); fin.rotation.x = -0.35;
-    spine2.add(fin);
-  }
-  spine1.add(spine2);
-
-  const spine3 = new THREE.Group();
-  spine3.position.y = 0.27;
-  const s3m = new THREE.Mesh(track(new THREE.CylinderGeometry(0.17, 0.14, 0.2, 10)), skinMat);
-  s3m.position.y = 0.09; s3m.scale.set(1.18, 1, 0.72); spine3.add(s3m);
-  spine2.add(spine3);
+  const torso = new THREE.Group();
+  torso.position.y = 0.09;
+  const tMesh = new THREE.Mesh(track(new THREE.CylinderGeometry(0.16, 0.082, 0.62, 12)), skinMat);
+  tMesh.position.y = 0.31;
+  tMesh.scale.set(1.12, 1, 0.72);
+  torso.add(tMesh);
+  pelvis.add(torso);
 
   const neck = new THREE.Group();
-  neck.position.set(0, 0.19, 0.04);
-  const nm = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.042, 0.17, 4, 8)), skinMat);
-  nm.position.set(0, 0.09, 0.02); nm.rotation.x = 0.24; neck.add(nm);
-  spine3.add(neck);
+  neck.position.set(0, 0.62, 0.03);
+  const nm = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.044, 0.15, 5, 8)), skinMat);
+  nm.position.set(0, 0.09, 0.01);
+  nm.rotation.x = 0.18;
+  neck.add(nm);
+  torso.add(neck);
 
   const head = new THREE.Group();
-  head.position.set(0, 0.19, 0.05);
-  const skull = new THREE.Mesh(track(new THREE.SphereGeometry(0.115, 14, 10)), skinMat);
-  skull.scale.set(0.84, 0.96, 1.5); skull.position.set(0, 0.07, -0.02); skull.castShadow = true; head.add(skull);
-  const crest = new THREE.Mesh(track(new THREE.ConeGeometry(0.088, 0.36, 8)), skinMat);
-  crest.rotation.x = -1.25; crest.position.set(0, 0.1, -0.18); head.add(crest);
-  const jaw = new THREE.Mesh(track(new THREE.BoxGeometry(0.085, 0.065, 0.14)), skinMat);
-  jaw.position.set(0, 0, 0.07); head.add(jaw);
-  for (const ex of [-0.042, 0.042]) {
-    const eye = new THREE.Mesh(track(new THREE.SphereGeometry(0.015, 6, 5)), eyeMat);
-    eye.scale.set(1.5, 0.44, 0.5); eye.position.set(ex, 0.08, 0.128); head.add(eye);
+  head.position.set(0, 0.17, 0.04);
+  // Smooth eerie elongated teardrop cranium
+  const skull = new THREE.Mesh(track(new THREE.SphereGeometry(0.115, 16, 12)), skinMat);
+  skull.scale.set(0.84, 1.08, 1.38);
+  skull.position.set(0, 0.08, -0.02);
+  head.add(skull);
+
+  // Deep-set dark obsidian glossy eyes (catch flashlight glint only — zero neon glow!)
+  for (const ex of [-0.038, 0.038]) {
+    const eye = new THREE.Mesh(track(new THREE.SphereGeometry(0.019, 8, 6)), eyeMat);
+    eye.scale.set(1.25, 0.65, 0.48);
+    eye.position.set(ex, 0.075, 0.118);
+    eye.rotation.z = ex < 0 ? 0.25 : -0.25;
+    head.add(eye);
   }
   neck.add(head);
 
   const makeArm = (side: -1 | 1) => {
     const upperArm = new THREE.Group();
-    upperArm.position.set(side * 0.21, 0.14, 0);
-    const ua = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.031, 0.42, 4, 7)), skinMat);
-    ua.position.y = -0.22; upperArm.add(ua);
+    upperArm.position.set(side * 0.19, 0.56, 0);
+    const ua = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.036, 0.36, 5, 8)), skinMat);
+    ua.position.y = -0.2;
+    upperArm.add(ua);
     const foreArm = new THREE.Group();
-    foreArm.position.set(0, -0.45, 0);
-    const fa = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.024, 0.46, 4, 7)), skinMat);
-    fa.position.y = -0.24; foreArm.add(fa);
-    const palm = new THREE.Mesh(track(new THREE.BoxGeometry(0.044, 0.075, 0.024)), skinMat);
-    palm.position.y = -0.49; foreArm.add(palm);
-    for (const cIdx of [-1, 0, 1]) {
-      const claw = new THREE.Mesh(track(new THREE.ConeGeometry(0.008, 0.13, 5)), skinMat);
-      claw.position.set(cIdx * 0.016, -0.56, 0.018);
-      claw.rotation.x = Math.PI + 0.38; claw.rotation.z = cIdx * -0.14;
-      foreArm.add(claw);
-    }
-    upperArm.add(foreArm); spine3.add(upperArm);
+    foreArm.position.set(0, -0.39, 0);
+    const fa = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.026, 0.42, 5, 8)), skinMat);
+    fa.position.y = -0.22;
+    foreArm.add(fa);
+    upperArm.add(foreArm);
+    torso.add(upperArm);
     return { upperArm, foreArm };
   };
 
   const makeLeg = (side: -1 | 1) => {
     const thigh = new THREE.Group();
-    thigh.position.set(side * 0.11, -0.03, 0);
-    const th = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.046, 0.42, 4, 7)), skinMat);
-    th.position.set(0, -0.23, 0.02); th.castShadow = true; thigh.add(th);
+    thigh.position.set(side * 0.1, -0.02, 0);
+    const th = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.052, 0.41, 5, 8)), skinMat);
+    th.position.y = -0.23;
+    thigh.add(th);
     const shin = new THREE.Group();
-    shin.position.set(0, -0.46, 0.04);
-    const sh = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.03, 0.44, 4, 7)), skinMat);
-    sh.position.set(0, -0.22, -0.04); sh.rotation.x = 0.2; shin.add(sh);
-    const foot = new THREE.Group();
-    foot.position.set(0, -0.45, -0.08);
-    const meta = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.022, 0.18, 4, 5)), skinMat);
-    meta.position.set(0, -0.07, 0.06); meta.rotation.x = -0.58; foot.add(meta);
-    const toes = new THREE.Mesh(track(new THREE.BoxGeometry(0.075, 0.025, 0.13)), skinMat);
-    toes.position.set(0, -0.14, 0.14); foot.add(toes);
-    shin.add(foot); thigh.add(shin); pelvis.add(thigh);
-    return { thigh, shin, foot };
+    shin.position.set(0, -0.45, 0);
+    const sh = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.035, 0.48, 5, 8)), skinMat);
+    sh.position.set(0, -0.25, 0.01);
+    shin.add(sh);
+    thigh.add(shin);
+    pelvis.add(thigh);
+    return { thigh, shin };
   };
 
   const la = makeArm(-1); const ra = makeArm(1);
   const ll = makeLeg(-1); const rl = makeLeg(1);
 
   return {
-    id: index, root, contactShadow, pelvis, spine1, spine2, spine3, neck, head,
+    id: index, root, contactShadow, pelvis, torso, neck, head,
     leftUpperArm: la.upperArm, leftForeArm: la.foreArm, rightUpperArm: ra.upperArm, rightForeArm: ra.foreArm,
-    leftThigh: ll.thigh, leftShin: ll.shin, leftFoot: ll.foot, rightThigh: rl.thigh, rightShin: rl.shin, rightFoot: rl.foot,
+    leftThigh: ll.thigh, leftShin: ll.shin, rightThigh: rl.thigh, rightShin: rl.shin,
     pos: new THREE.Vector3(), navPath: [], mode: 'patrol', modeTimer: 2,
     walkPhase: index * 1.9, breathPhase: index * 2.3,
     headTwitchTimer: 1.2 + index * 0.6, headTwitchYaw: 0, headTwitchRoll: 0,
@@ -209,28 +187,33 @@ function buildArticulatedAlien(
 
 export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
   const group = new THREE.Group();
-  group.name = 'alien_hunters_fullmap';
+  group.name = 'alien_stalkers';
   const geometries: THREE.BufferGeometry[] = [];
 
+  // Matte-wet dark organic skin (zero white grid, zero neon emissive!)
   const skinMat = new THREE.MeshPhysicalMaterial({
     map: textures.alienChitin.map,
     normalMap: textures.alienChitin.normalMap,
-    normalScale: new THREE.Vector2(1.25, 1.25),
+    normalScale: new THREE.Vector2(0.75, 0.75),
     roughnessMap: textures.alienChitin.roughnessMap,
-    emissive: new THREE.Color('#4ca8c4'),
-    emissiveMap: textures.alienChitin.emissiveMap,
-    emissiveIntensity: 0.42,
-    color: '#1b222c',
-    roughness: 0.18,
-    metalness: 0.36,
-    clearcoat: 0.96,
-    clearcoatRoughness: 0.1,
+    color: '#171b22',
+    roughness: 0.36,
+    metalness: 0.08,
+    clearcoat: 0.48,
+    clearcoatRoughness: 0.24,
   });
-  const eyeMat = new THREE.MeshBasicMaterial({ color: '#a5def0' });
-  const shadowMat = new THREE.MeshBasicMaterial({ map: textures.contactShadow, transparent: true, opacity: 0.72, depthWrite: false });
+
+  // Obsidian glossy eyes — only glint when hit by flashlight/beam!
+  const eyeMat = new THREE.MeshStandardMaterial({
+    color: '#06080c',
+    roughness: 0.04,
+    metalness: 0.92,
+  });
+
+  const shadowMat = new THREE.MeshBasicMaterial({ map: textures.contactShadow, transparent: true, opacity: 0.78, depthWrite: false });
 
   const entities: AlienRig[] = [0, 1, 2].map((i) => {
-    const e = buildArticulatedAlien(i, skinMat, eyeMat, shadowMat, geometries);
+    const e = buildOrganicAlien(i, skinMat, eyeMat, shadowMat, geometries);
     e.root.visible = false;
     group.add(e.root);
     return e;
@@ -241,6 +224,21 @@ export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
 
   const setGoal = (e: AlienRig, gx: number, gz: number) => {
     e.navPath = computeNavPath(e.pos.x, e.pos.z, gx, gz);
+  };
+
+  /** Spawn ONE eerie lone scout on the neighboring helipad (used for Act 3 First Contact!). */
+  const spawnSingleOnHelipad = () => {
+    hideAll();
+    const e = entities[0];
+    e.active = true;
+    e.root.visible = true;
+    e.pos.set(0.0, 0, -25.8);
+    e.root.position.copy(e.pos);
+    e.alertPos = null;
+    e.alertTimer = 0;
+    e.blindedTimer = 0;
+    e.mode = 'stalk';
+    setGoal(e, 0.0, -14.5);
   };
 
   const spawnSquad = (invadeMainRoof = false) => {
@@ -272,7 +270,7 @@ export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
         e.root.visible = true;
         e.pos.set(i === 0 ? -1.5 : 1.5, 0, -24 - i * 2);
       }
-      e.mode = i === 2 ? 'sprint' : 'stalk';
+      e.mode = 'stalk';
       const goal: [number, number] = i === 0 ? [-0.4, -2.0] : i === 1 ? [0.9, 4.0] : [-4.2, -1.8];
       setGoal(e, goal[0], goal[1]);
     }
@@ -293,7 +291,7 @@ export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
       e.alertPos.copy(worldPos);
       e.alertTimer = durationSec;
       e.mode = 'listen';
-      e.modeTimer = 0.85;
+      e.modeTimer = 0.9;
       setGoal(e, worldPos.x, worldPos.z);
     }
   };
@@ -302,7 +300,7 @@ export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
       if (!e.active) continue;
-      _toAlien.set(e.pos.x, e.pos.y + 1.75, e.pos.z).sub(lightOrigin);
+      _toAlien.set(e.pos.x, e.pos.y + 1.7, e.pos.z).sub(lightOrigin);
       const dist = _toAlien.length();
       if (dist < 22 && _toAlien.divideScalar(dist).dot(lightDir) > 0.88) {
         if (e.blindedTimer <= 0 && e.hissCooldown <= 0) {
@@ -311,7 +309,9 @@ export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
         }
         e.blindedTimer = 1.9;
         e.mode = 'blinded';
-        e.pos.z -= 0.04;
+        const backDist = Math.max(0.01, Math.hypot(e.pos.x - lightOrigin.x, e.pos.z - lightOrigin.z));
+        e.pos.x += ((e.pos.x - lightOrigin.x) / backDist) * 0.04;
+        e.pos.z += ((e.pos.z - lightOrigin.z) / backDist) * 0.04;
       }
     }
   };
@@ -362,18 +362,15 @@ export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
     onShoveNear?: (pos: THREE.Vector3, dirX: number, dirZ: number) => void,
   ) => {
     const dt = Math.min(delta, 0.05);
-    skinMat.emissiveIntensity = 0.28 + Math.sin(elapsed * 2.1) * 0.16;
-
-    // Throttled 10Hz AI sensing & NavGraph planning (Quest 3 CPU savings!)
     aiTickAcc += dt;
-    const runAiThink = aiTickAcc >= 0.1;
+    const runAiThink = aiTickAcc >= 0.12;
     if (runAiThink) aiTickAcc = 0;
 
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
       if (!e.active) continue;
 
-      e.breathPhase += dt * 2.1;
+      e.breathPhase += dt * 1.9;
       if (e.hissCooldown > 0) e.hissCooldown -= dt;
       if (e.strikeCooldown > 0) e.strikeCooldown -= dt;
       if (e.alertTimer > 0) {
@@ -386,23 +383,24 @@ export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
       }
       if (e.mode === 'listen') {
         e.modeTimer -= dt;
-        if (e.modeTimer <= 0) e.mode = e.alertPos ? 'sprint' : 'stalk';
+        if (e.modeTimer <= 0) e.mode = e.alertPos ? 'stalk' : 'patrol';
       }
 
+      const pdx = e.pos.x - playerPos.x;
+      const pdz = e.pos.z - playerPos.z;
+      const pDist = Math.hypot(pdx, pdz);
+
       if (runAiThink && e.blindedTimer <= 0 && e.mode !== 'listen') {
-        // Stealth detection: crouching quiet player hides within 3.2m; standing/loud gets hunted from 13m!
-        const detectRange = playerLoud ? 16 : playerCrouching ? 2.8 : 11.5;
-        const pd = Math.hypot(playerPos.x - e.pos.x, playerPos.z - e.pos.z);
-        if (pd < detectRange) {
-          e.mode = pd < 6.0 ? 'sprint' : 'stalk';
+        const detectRange = playerLoud ? 15.0 : playerCrouching ? 3.0 : 10.5;
+        if (pDist < detectRange && pDist > KEEP_OUT_RADIUS + 0.35) {
+          e.mode = pDist < 5.2 ? 'sprint' : 'stalk';
           setGoal(e, playerPos.x, playerPos.z);
-        } else if (e.navPath.length === 0) {
+        } else if (e.navPath.length === 0 && pDist > KEEP_OUT_RADIUS + 0.5) {
           const [hx, hz] = HUNT_POINTS[Math.floor(Math.random() * HUNT_POINTS.length)];
-          e.mode = Math.random() < 0.25 ? 'sprint' : Math.random() < 0.65 ? 'stalk' : 'patrol';
+          e.mode = Math.random() < 0.2 ? 'sprint' : 'stalk';
           setGoal(e, hx, hz);
         }
 
-        // Physical strike on nearby NPCs -> triggers Euphoria Knockdown!
         if (e.strikeCooldown <= 0) {
           for (let n = 0; n < npcPositions.length; n++) {
             const np = npcPositions[n];
@@ -410,7 +408,7 @@ export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
             const dz = np.pos.z - e.pos.z;
             const nd = Math.hypot(dx, dz);
             if (nd < 1.35) {
-              e.strikeCooldown = 5.5;
+              e.strikeCooldown = 6.5;
               const inv = nd > 0.01 ? 1 / nd : 1;
               onStrikeNpc(np.id, dx * inv, dz * inv);
               break;
@@ -419,9 +417,9 @@ export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
         }
       }
 
-      // Full-map NavGraph waypoint following (crosses bridge, enters shack, walks stairs!)
       let moving = false;
-      if (e.navPath.length > 0 && e.mode !== 'blinded' && e.mode !== 'listen') {
+      const closeToPlayer = pDist <= KEEP_OUT_RADIUS + 0.15;
+      if (!closeToPlayer && e.navPath.length > 0 && e.mode !== 'blinded' && e.mode !== 'listen') {
         const wp = e.navPath[0];
         _toGoal.set(wp.x - e.pos.x, 0, wp.y - e.pos.z);
         const dist = _toGoal.length();
@@ -429,11 +427,11 @@ export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
           e.navPath.shift();
         } else {
           moving = true;
-          const speed = e.mode === 'sprint' ? 3.1 : e.mode === 'stalk' ? 1.55 : 1.05;
+          const speed = e.mode === 'sprint' ? 2.85 : e.mode === 'stalk' ? 1.45 : 0.95;
           _toGoal.divideScalar(dist);
           e.pos.x += _toGoal.x * speed * dt;
           e.pos.z += _toGoal.z * speed * dt;
-          e.walkPhase += dt * speed * 3.5;
+          e.walkPhase += dt * speed * 3.4;
           onShoveNear?.(e.pos, _toGoal.x, _toGoal.z);
 
           const yaw = Math.atan2(_toGoal.x, _toGoal.z);
@@ -442,7 +440,7 @@ export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
           while (diff < -Math.PI) diff += Math.PI * 2;
           e.root.rotation.y += diff * Math.min(1, dt * 4.5);
         }
-      } else if (e.alertPos || !moving) {
+      } else {
         const tx = e.alertPos ? e.alertPos.x : playerPos.x;
         const tz = e.alertPos ? e.alertPos.z : playerPos.z;
         const yaw = Math.atan2(tx - e.pos.x, tz - e.pos.z);
@@ -450,47 +448,62 @@ export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         e.root.rotation.y += diff * Math.min(1, dt * 5.0);
+        // Subtle eerie side-step orbiting at keep-out distance instead of clipping inside camera!
+        if (closeToPlayer && e.mode !== 'blinded') {
+          const inv = pDist > 0.01 ? 1 / pDist : 1;
+          const txSide = -pdz * inv;
+          const tzSide = pdx * inv;
+          e.pos.x += txSide * 0.45 * dt;
+          e.pos.z += tzSide * 0.45 * dt;
+        }
+      }
+
+      // Hard keep-out clamp: NEVER walk through player's VR camera!
+      const fdx = e.pos.x - playerPos.x;
+      const fdz = e.pos.z - playerPos.z;
+      const fd = Math.hypot(fdx, fdz);
+      if (fd > 0.001 && fd < KEEP_OUT_RADIUS) {
+        e.pos.x = playerPos.x + (fdx / fd) * KEEP_OUT_RADIUS;
+        e.pos.z = playerPos.z + (fdz / fd) * KEEP_OUT_RADIUS;
       }
 
       e.headTwitchTimer -= dt;
       if (e.headTwitchTimer <= 0) {
-        e.headTwitchTimer = e.mode === 'listen' ? 0.35 + Math.random() * 0.3 : 1.2 + Math.random() * 1.6;
-        e.headTwitchYaw = (Math.random() - 0.5) * (e.mode === 'listen' ? 0.85 : 0.45);
-        e.headTwitchRoll = (Math.random() - 0.5) * 0.6;
+        e.headTwitchTimer = e.mode === 'listen' ? 0.45 + Math.random() * 0.35 : 1.5 + Math.random() * 1.8;
+        e.headTwitchYaw = (Math.random() - 0.5) * (e.mode === 'listen' ? 0.72 : 0.38);
+        e.headTwitchRoll = (Math.random() - 0.5) * 0.48;
       }
 
       const breath = Math.sin(e.breathPhase);
       const blinded = e.mode === 'blinded';
-      const crouch = blinded ? -0.18 : e.mode === 'stalk' ? -0.16 : e.mode === 'sprint' ? -0.12 : -0.05;
+      const crouch = blinded ? -0.14 : closeToPlayer ? -0.18 : e.mode === 'stalk' ? -0.12 : -0.04;
       const floorY = sampleGroundHeight(e.pos.x, e.pos.z);
-      e.pelvis.position.y = 1.06 + crouch + (moving ? Math.abs(Math.sin(e.walkPhase)) * 0.055 : breath * 0.015);
+      e.pelvis.position.y = 1.04 + crouch + (moving ? Math.abs(Math.sin(e.walkPhase)) * 0.045 : breath * 0.012);
       e.root.position.set(e.pos.x, floorY, e.pos.z);
 
-      e.spine1.rotation.x = blinded ? 0.25 : e.mode === 'sprint' ? 0.32 : e.mode === 'stalk' ? 0.22 : 0.1;
-      e.spine2.scale.set(1 + breath * 0.07, 1, 1 + breath * 0.09);
-      e.spine2.rotation.x = blinded ? 0.22 : e.mode === 'sprint' ? 0.28 : 0.14;
-      e.spine3.rotation.x = 0.14;
-      e.spine3.rotation.y = moving ? Math.sin(e.walkPhase) * 0.11 : 0;
+      e.torso.scale.set(1 + breath * 0.04, 1, 1 + breath * 0.06);
+      e.torso.rotation.x = blinded ? 0.28 : e.mode === 'sprint' ? 0.34 : closeToPlayer ? 0.26 : 0.14;
+      e.torso.rotation.y = moving ? Math.sin(e.walkPhase) * 0.1 : 0;
 
-      e.neck.rotation.x = blinded ? -0.25 : -0.28;
-      e.head.rotation.y = THREE.MathUtils.lerp(e.head.rotation.y, e.headTwitchYaw, Math.min(1, dt * 16));
-      e.head.rotation.z = THREE.MathUtils.lerp(e.head.rotation.z, blinded ? 0.36 : e.mode === 'listen' ? 0.48 : e.headTwitchRoll, Math.min(1, dt * 14));
+      e.neck.rotation.x = blinded ? -0.22 : -0.2;
+      e.head.rotation.y = THREE.MathUtils.lerp(e.head.rotation.y, e.headTwitchYaw, Math.min(1, dt * 12));
+      e.head.rotation.z = THREE.MathUtils.lerp(e.head.rotation.z, blinded ? 0.32 : e.mode === 'listen' ? 0.42 : e.headTwitchRoll, Math.min(1, dt * 10));
 
-      const swing = moving ? Math.sin(e.walkPhase) * (e.mode === 'sprint' ? 0.68 : 0.48) : breath * 0.03;
-      const liftL = moving ? Math.max(0, -Math.cos(e.walkPhase)) * 0.45 : 0.14;
-      const liftR = moving ? Math.max(0, Math.cos(e.walkPhase)) * 0.45 : 0.14;
-      e.leftThigh.rotation.x = swing - 0.18; e.rightThigh.rotation.x = -swing - 0.18;
-      e.leftShin.rotation.x = 0.24 + liftL; e.rightShin.rotation.x = 0.24 + liftR;
-      e.leftFoot.rotation.x = -0.15 - liftL * 0.5; e.rightFoot.rotation.x = -0.15 - liftR * 0.5;
+      const swing = moving ? Math.sin(e.walkPhase) * (e.mode === 'sprint' ? 0.58 : 0.38) : breath * 0.02;
+      e.leftThigh.rotation.x = swing - 0.1; e.rightThigh.rotation.x = -swing - 0.1;
+      e.leftShin.rotation.x = 0.2 + (moving ? Math.max(0, -Math.cos(e.walkPhase)) * 0.35 : 0.08);
+      e.rightShin.rotation.x = 0.2 + (moving ? Math.max(0, Math.cos(e.walkPhase)) * 0.35 : 0.08);
 
       if (blinded) {
-        e.leftUpperArm.rotation.set(-1.78, 0.35, -0.2); e.leftForeArm.rotation.set(-1.05, 0, -0.45);
-        e.rightUpperArm.rotation.set(-1.85, -0.35, 0.2); e.rightForeArm.rotation.set(-1.05, 0, 0.45);
+        e.leftUpperArm.rotation.set(-1.65, 0.35, -0.2); e.leftForeArm.rotation.set(-1.0, 0, -0.45);
+        e.rightUpperArm.rotation.set(-1.7, -0.35, 0.2); e.rightForeArm.rotation.set(-1.0, 0, 0.45);
+      } else if (closeToPlayer) {
+        const swipe = Math.sin(elapsed * 2.8 + i) * 0.28;
+        e.rightUpperArm.rotation.set(-1.05 + swipe, -0.1, -0.15); e.rightForeArm.rotation.set(-0.35, 0, 0);
+        e.leftUpperArm.rotation.set(-0.45, 0.12, 0.18); e.leftForeArm.rotation.set(-0.4, 0, 0);
       } else {
-        e.leftUpperArm.rotation.set(-swing * 0.78 - 0.26, 0.08, 0.12);
-        e.leftForeArm.rotation.set(-0.5 - Math.abs(swing) * 0.3, 0, 0);
-        e.rightUpperArm.rotation.set(swing * 0.78 - 0.26, -0.08, -0.12);
-        e.rightForeArm.rotation.set(-0.5 - Math.abs(swing) * 0.3, 0, 0);
+        e.leftUpperArm.rotation.set(-swing * 0.65 - 0.14, 0.05, 0.09); e.leftForeArm.rotation.set(-0.35 - Math.abs(swing) * 0.25, 0, 0);
+        e.rightUpperArm.rotation.set(swing * 0.65 - 0.14, -0.05, -0.09); e.rightForeArm.rotation.set(-0.35 - Math.abs(swing) * 0.25, 0, 0);
       }
     }
   };
@@ -501,7 +514,7 @@ export function createAliensSystem(textures: ProceduralTextures): AliensHandle {
   };
 
   return {
-    group, spawnSquad, sendToMainRoof, hideAll, distractAt, checkFlashlightGlare,
+    group, spawnSingleOnHelipad, spawnSquad, sendToMainRoof, hideAll, distractAt, checkFlashlightGlare,
     getNearestAlienPos, getNearestAlienDist, getAllActivePositions,
     isAnyVisible: () => entities.some((e) => e.active),
     update, dispose,

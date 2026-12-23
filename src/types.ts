@@ -116,6 +116,8 @@ export interface RadioSubtitle {
   ttl: number;
 }
 
+export type PostureMode = 'standing' | 'sitting' | 'lying';
+
 export interface UfoBeamState {
   active: boolean;
   x: number;

@@ -12,6 +12,7 @@ export interface EnvironmentHandle {
   electricalBoxPos: THREE.Vector3;
   ventSteamPos: THREE.Vector3;
   setBeaconState: (state: 'idle' | 'ready' | 'active') => void;
+  setRooftopLightsOn: (on: boolean) => void;
   envMap: THREE.Texture;
   sampleGroundHeight: (x: number, z: number) => number;
   isPositionBlocked: (x: number, z: number, radius: number) => boolean;
@@ -212,11 +213,11 @@ export function createEnvironment(
 
   const shaftMat = new THREE.MeshStandardMaterial({
     map: textures.cityFacade.map,
-    emissive: new THREE.Color('#ffffff'),
+    emissive: new THREE.Color('#d8e2ec'),
     emissiveMap: textures.cityFacade.emissiveMap,
-    emissiveIntensity: 0.35,
-    roughness: 0.8,
-    metalness: 0.2,
+    emissiveIntensity: 0.14,
+    roughness: 0.88,
+    metalness: 0.12,
   });
 
   const mergedBuckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; castShadow: boolean; receiveShadow: boolean }>();
@@ -260,8 +261,8 @@ export function createEnvironment(
     }
   };
 
-  // Baked subtle AO darkening strips along shack floor-wall seams for grounded photorealism!
-  const aoMat = new THREE.MeshBasicMaterial({ color: '#040609', transparent: true, opacity: 0.48, depthWrite: false });
+  // Baked subtle AO darkening strips along shack floor-wall seams
+  const aoMat = new THREE.MeshBasicMaterial({ color: '#040609', transparent: true, opacity: 0.5, depthWrite: false });
   pushStaticGeo(new THREE.PlaneGeometry(5.6, 0.55).rotateX(-Math.PI / 2), 4.9, 0.055, 7.12, aoMat, false, false);
   pushStaticGeo(new THREE.PlaneGeometry(5.6, 0.55).rotateX(-Math.PI / 2), 4.9, 0.055, 2.08, aoMat, false, false);
   pushStaticGeo(new THREE.PlaneGeometry(0.55, 5.4).rotateX(-Math.PI / 2), 7.3, 0.055, 4.6, aoMat, false, false);
@@ -270,35 +271,25 @@ export function createEnvironment(
   addSolidBox(0, -0.6, 0, 17, 1.2, 17, wetDeckMat, false, false);
   pushStaticGeo(new THREE.BoxGeometry(17.4, 92, 17.4), 0, -47.2, 0, shaftMat, false, false);
 
-  // Perimeter parapets leaving bridge gap (-1.75..1.75 on -Z) and stair gap (-1.2..1.8 on -X)
-  addSolidBox(0, 0.52, 8.3, 17, 1.04, 0.42, concreteMat, true);
-  addSolidBox(8.3, 0.52, 0, 0.42, 1.04, 16.2, concreteMat, true);
-  addSolidBox(-5.1, 0.52, -8.3, 6.8, 1.04, 0.42, concreteMat, true);
-  addSolidBox(5.1, 0.52, -8.3, 6.8, 1.04, 0.42, concreteMat, true);
-  // West parapet split for stairs to lower terrace
-  addSolidBox(-8.3, 0.52, -4.7, 0.42, 1.04, 7.2, concreteMat, true);
-  addSolidBox(-8.3, 0.52, 5.1, 0.42, 1.04, 6.4, concreteMat, true);
+  addSolidBox(0, 0.52, 8.3, 17, 1.04, 0.42, concreteMat, true, false);
+  addSolidBox(8.3, 0.52, 0, 0.42, 1.04, 16.2, concreteMat, true, false);
+  addSolidBox(-5.1, 0.52, -8.3, 6.8, 1.04, 0.42, concreteMat, true, false);
+  addSolidBox(5.1, 0.52, -8.3, 6.8, 1.04, 0.42, concreteMat, true, false);
+  addSolidBox(-8.3, 0.52, -4.7, 0.42, 1.04, 7.2, concreteMat, true, false);
+  addSolidBox(-8.3, 0.52, 5.1, 0.42, 1.04, 6.4, concreteMat, true, false);
 
-  // --- 2. ENTERABLE TECHNICAL SHACK (rain shelter + desk + animated static monitors!) ---
-  const shackFloor = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.06, 5.6), concreteMat);
-  shackFloor.position.set(4.9, 0.02, 4.6);
-  shackFloor.receiveShadow = true;
-  group.add(shackFloor);
+  // --- 2. ENTERABLE INDUSTRIAL SHACK (dark weathered metal cladding — ZERO red brick!) ---
+  pushStaticGeo(new THREE.BoxGeometry(5.5, 0.06, 5.6), 4.9, 0.02, 4.6, concreteMat, false, true);
 
-  // Brick walls (open doorway along X=2.2, Z∈[3.1..4.9])
-  addSolidBox(4.9, 1.38, 7.4, 5.6, 2.76, 0.34, brickMat, true); // back
-  addSolidBox(7.6, 1.38, 4.6, 0.34, 2.76, 5.8, brickMat, true); // east
-  addSolidBox(4.9, 1.38, 1.8, 5.6, 2.76, 0.34, brickMat, true); // north/front
-  // West wall split for doorway
-  addSolidBox(2.2, 1.38, 2.45, 0.34, 2.76, 1.3, brickMat, true);
-  addSolidBox(2.2, 1.38, 6.15, 0.34, 2.76, 2.5, brickMat, true);
-  // Door lintel above opening (walkable underneath!)
-  addSolidBox(2.2, 2.48, 4.0, 0.34, 0.56, 1.9, concreteMat, false);
-  // Metal roof slab blocking rain
-  addSolidBox(4.9, 2.86, 4.6, 6.0, 0.24, 6.2, darkSteelMat, false);
-
-  // Interior desk & animated CCTV static monitor
-  addSolidBox(6.1, 0.42, 5.1, 1.1, 0.84, 2.2, darkSteelMat, true);
+  addSolidBox(4.9, 1.38, 7.4, 5.6, 2.76, 0.34, brickMat, true, true);
+  addSolidBox(7.6, 1.38, 4.6, 0.34, 2.76, 5.8, brickMat, true, true);
+  addSolidBox(4.9, 1.38, 1.8, 5.6, 2.76, 0.34, brickMat, true, true);
+  addSolidBox(2.2, 1.38, 2.45, 0.34, 2.76, 1.3, brickMat, true, true);
+  addSolidBox(2.2, 1.38, 6.15, 0.34, 2.76, 2.5, brickMat, true, true);
+  addSolidBox(2.2, 2.48, 4.0, 0.34, 0.56, 1.9, concreteMat, false, false);
+  addSolidBox(4.9, 2.86, 4.6, 6.0, 0.24, 6.2, darkSteelMat, false, false);
+  // Roof parapet trim + interior desk
+  addSolidBox(6.1, 0.42, 5.1, 1.1, 0.84, 2.2, darkSteelMat, true, false);
 
   // Procedural animated static/radar canvas screen mounted on desk wall
   const staticCanvas = document.createElement('canvas');
@@ -315,121 +306,100 @@ export function createEnvironment(
   wallScreen.rotation.y = -Math.PI / 2;
   group.add(wallScreen);
 
-  // Warm emergency tungsten lamp inside the shack
-  const shackBulb = new THREE.Mesh(
-    new THREE.BoxGeometry(0.45, 0.08, 0.14),
-    new THREE.MeshBasicMaterial({ color: '#ffcb80' }),
-  );
+  // Shack & doorway emergency lights (shut off in Act 2 when UFO emerges!)
+  const shackBulbMat = new THREE.MeshBasicMaterial({ color: '#ffcb80' });
+  const shackBulb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.08, 0.14), shackBulbMat);
   shackBulb.position.set(4.9, 2.68, 4.6);
   group.add(shackBulb);
   const shackLight = new THREE.PointLight('#ffaa55', 10.5, 11.5, 1.6);
   shackLight.position.set(4.9, 2.45, 4.6);
   group.add(shackLight);
 
-  // Exterior doorway safety lamp
-  const doorLamp = new THREE.Mesh(
-    new THREE.BoxGeometry(0.12, 0.1, 0.38),
-    new THREE.MeshBasicMaterial({ color: '#ffb86b' }),
-  );
+  const doorLampMat = new THREE.MeshBasicMaterial({ color: '#ffb86b' });
+  const doorLamp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.38), doorLampMat);
   doorLamp.position.set(1.98, 2.32, 4.0);
   group.add(doorLamp);
   const doorGlow = new THREE.PointLight('#ffaa55', 6.5, 8.5, 1.8);
   doorGlow.position.set(1.55, 2.15, 4.0);
   group.add(doorGlow);
 
-  // Damaged sparking electrical junction box on exterior shack wall (atmospheric hazard!)
-  const elecBox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.48, 0.36), darkSteelMat);
-  elecBox.position.set(1.94, 1.32, 2.3);
-  elecBox.castShadow = true;
-  group.add(elecBox);
-  const conduit = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.15, 8), rustedSteelMat);
-  conduit.position.set(1.96, 2.08, 2.3);
-  group.add(conduit);
+  // Electrical junction box & conduit (batched into darkSteelMat/rustedSteelMat!)
+  pushStaticGeo(new THREE.BoxGeometry(0.18, 0.48, 0.36), 1.94, 1.32, 2.3, darkSteelMat, false, false);
+  pushStaticGeo(new THREE.CylinderGeometry(0.025, 0.025, 1.15, 6), 1.96, 2.08, 2.3, rustedSteelMat, false, false);
   const elecFaultMat = new THREE.MeshBasicMaterial({ color: '#e63a2e' });
-  const elecFaultLed = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), elecFaultMat);
+  const elecFaultLed = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 5), elecFaultMat);
   elecFaultLed.position.set(1.84, 1.44, 2.3);
   group.add(elecFaultLed);
   const electricalBoxPos = new THREE.Vector3(1.82, 1.32, 2.3);
 
   // --- 3. HVAC UNIT & ANTENNA MAST ---
-  addSolidBox(4.8, 0.68, -4.6, 2.6, 1.36, 1.9, rustedSteelMat, true);
+  addSolidBox(4.8, 0.68, -4.6, 2.6, 1.36, 1.9, rustedSteelMat, true, false);
   const fanGroup = new THREE.Group();
   fanGroup.position.set(4.2, 1.42, -4.6);
-  const bladeGeo = new THREE.BoxGeometry(1.12, 0.025, 0.14);
+  const bladeGeos: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 3; i++) {
-    const b = new THREE.Mesh(bladeGeo, darkSteelMat);
-    b.rotation.y = (i * Math.PI) / 3;
-    fanGroup.add(b);
+    const bg = new THREE.BoxGeometry(1.12, 0.025, 0.14);
+    bg.rotateY((i * Math.PI) / 3);
+    bladeGeos.push(bg.index ? bg.toNonIndexed() : bg);
   }
+  const mergedFan = mergeGeometries(bladeGeos, false);
+  for (const bg of bladeGeos) bg.dispose();
+  if (mergedFan) fanGroup.add(new THREE.Mesh(mergedFan, darkSteelMat));
   group.add(fanGroup);
   const ventSteamPos = new THREE.Vector3(4.2, 1.52, -4.6);
 
-  // Tall steel antenna mast on west-front corner (holds Verlet wind flag!)
-  addSolidBox(-6.8, 0.22, -5.8, 1.0, 0.44, 1.0, darkSteelMat, true);
-  const mastPole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.11, 8.2, 8), darkSteelMat);
-  mastPole.position.set(-6.8, 4.5, -5.8);
-  mastPole.castShadow = true;
-  group.add(mastPole);
-  const mastBeacon = new THREE.Mesh(
-    new THREE.SphereGeometry(0.12, 8, 8),
-    new THREE.MeshBasicMaterial({ color: '#e63a2e' }),
-  );
+  // Overhead cables & antenna mast (batched!)
+  addSolidBox(-6.8, 0.22, -5.8, 1.0, 0.44, 1.0, darkSteelMat, true, false);
+  pushStaticGeo(new THREE.CylinderGeometry(0.055, 0.11, 8.2, 6), -6.8, 4.5, -5.8, darkSteelMat, false, false);
+  const mastBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 5), new THREE.MeshBasicMaterial({ color: '#e63a2e' }));
   mastBeacon.position.set(-6.8, 8.72, -5.8);
   group.add(mastBeacon);
 
-  // --- 4. METAL CATWALK BRIDGE TO NEIGHBORING ROOFTOP ---
+  // --- 4. METAL CATWALK BRIDGE ---
   addSolidBox(0, -0.15, -13.5, 3.4, 0.3, 10.6, rustedSteelMat, false, false);
-  // Handrails along both sides
   for (const sx of [-1.62, 1.62]) {
     addSolidBox(sx, 0.56, -13.5, 0.08, 1.02, 10.4, darkSteelMat, true, false);
-    const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.06, 10.6), rustedSteelMat);
-    topBar.position.set(sx, 1.08, -13.5);
-    group.add(topBar);
+    pushStaticGeo(new THREE.BoxGeometry(0.09, 0.06, 10.6), sx, 1.08, -13.5, rustedSteelMat, false, false);
   }
 
-  // --- 5. NEIGHBORING ROOFTOP & HELIPAD (x∈[-10.5..10.5], z∈[-18.5..-36.5]) ---
+  // --- 5. NEIGHBORING ROOFTOP & HELIPAD ---
   const helipadDeckMat = new THREE.MeshPhysicalMaterial({
     map: textures.helipad.map,
     normalMap: textures.helipad.normalMap,
     roughnessMap: textures.helipad.roughnessMap,
-    roughness: 0.88,
+    roughness: 0.9,
     metalness: 0.06,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.2,
+    clearcoat: 0.58,
+    clearcoatRoughness: 0.24,
   });
   addSolidBox(0, -0.6, -27.5, 21, 1.2, 18, helipadDeckMat, false, false);
-  const heliTower = new THREE.Mesh(new THREE.BoxGeometry(21.4, 92, 18.4), shaftMat);
-  heliTower.position.set(0, -47.2, -27.5);
-  group.add(heliTower);
+  pushStaticGeo(new THREE.BoxGeometry(21.4, 92, 18.4), 0, -47.2, -27.5, shaftMat, false, false);
 
-  // Neighboring parapets
-  addSolidBox(0, 0.45, -36.3, 21, 0.9, 0.42, concreteMat, true);
-  addSolidBox(-10.3, 0.45, -27.5, 0.42, 0.9, 17.6, concreteMat, true);
-  addSolidBox(10.3, 0.45, -27.5, 0.42, 0.9, 17.6, concreteMat, true);
-  addSolidBox(-6.1, 0.45, -18.7, 8.8, 0.9, 0.42, concreteMat, true);
-  addSolidBox(6.1, 0.45, -18.7, 8.8, 0.9, 0.42, concreteMat, true);
+  addSolidBox(0, 0.45, -36.3, 21, 0.9, 0.42, concreteMat, true, false);
+  addSolidBox(-10.3, 0.45, -27.5, 0.42, 0.9, 17.6, concreteMat, true, false);
+  addSolidBox(10.3, 0.45, -27.5, 0.42, 0.9, 17.6, concreteMat, true, false);
+  addSolidBox(-6.1, 0.45, -18.7, 8.8, 0.9, 0.42, concreteMat, true, false);
+  addSolidBox(6.1, 0.45, -18.7, 8.8, 0.9, 0.42, concreteMat, true, false);
 
-  // Helipad perimeter amber approach bulbs
-  const amberDotMat = new THREE.MeshBasicMaterial({ color: '#e8a24a' });
+  const amberDotMat = new THREE.MeshBasicMaterial({ color: '#c4863c' });
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
-    const bulb = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.09, 8), amberDotMat);
-    bulb.position.set(Math.cos(a) * 7.8, 0.05, -27.5 + Math.sin(a) * 7.8);
-    group.add(bulb);
+    pushStaticGeo(new THREE.CylinderGeometry(0.11, 0.13, 0.09, 6), Math.cos(a) * 7.8, 0.05, -27.5 + Math.sin(a) * 7.8, amberDotMat, false, false);
   }
 
-  // Signal Transmitter Console (Story objective on neighboring rooftop!)
+  // Signal Transmitter Console (base & dish batched into static geometry!)
   const beaconGroup = new THREE.Group();
   beaconGroup.position.set(-5.2, 0, -29.8);
   beaconGroup.rotation.y = 0.52;
-  const bBase = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.05, 0.72), darkSteelMat);
-  bBase.position.y = 0.525;
-  bBase.castShadow = true;
-  beaconGroup.add(bBase);
-  const bDish = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.14, 0.35, 16), rustedSteelMat);
-  bDish.position.set(0, 1.65, -0.15);
-  bDish.rotation.x = -0.7;
-  beaconGroup.add(bDish);
+  const bBaseGeo = new THREE.BoxGeometry(1.1, 1.05, 0.72);
+  bBaseGeo.translate(0, 0.525, 0);
+  bBaseGeo.rotateY(0.52);
+  pushStaticGeo(bBaseGeo, -5.2, 0, -29.8, darkSteelMat, false, true);
+  const bDishGeo = new THREE.CylinderGeometry(0.55, 0.14, 0.35, 12);
+  bDishGeo.rotateX(-0.7);
+  bDishGeo.translate(0, 1.65, -0.15);
+  bDishGeo.rotateY(0.52);
+  pushStaticGeo(bDishGeo, -5.2, 0, -29.8, rustedSteelMat, false, true);
   const beaconLedMat = new THREE.MeshBasicMaterial({ color: '#d89b44' });
   const beaconBtn = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.14), beaconLedMat);
   beaconBtn.position.set(0, 1.02, 0.36);
@@ -442,41 +412,30 @@ export function createEnvironment(
   staticColliders.push({ center: [-5.2, 0.55, -29.8], halfExtents: [0.6, 0.55, 0.45] });
   const beaconWorldPos = new THREE.Vector3(-5.2, 1.02, -29.4);
 
-  // --- 6. LOWER TERRACE & STAIRS (West Side, y = -1.5) ---
+  // --- 6. LOWER TERRACE & STAIRS (batched!) ---
   addSolidBox(-12.2, -2.1, 0.5, 7.2, 1.2, 11.4, wetDeckMat, false, false);
-  const terraceTower = new THREE.Mesh(new THREE.BoxGeometry(7.6, 90, 11.8), shaftMat);
-  terraceTower.position.set(-12.2, -47.7, 0.5);
-  group.add(terraceTower);
+  pushStaticGeo(new THREE.BoxGeometry(7.6, 90, 11.8), -12.2, -47.7, 0.5, shaftMat, false, false);
 
-  // Stair treads stepping from x=-8.5 (y=0) to x=-10.3 (y=-1.5)
   for (let s = 0; s < 6; s++) {
-    const sx = -8.65 - s * 0.3;
-    const sy = -0.12 - s * 0.25;
-    const tread = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.26, 2.8), concreteMat);
-    tread.position.set(sx, sy, 0.3);
-    tread.receiveShadow = true;
-    group.add(tread);
+    pushStaticGeo(new THREE.BoxGeometry(0.34, 0.26, 2.8), -8.65 - s * 0.3, -0.12 - s * 0.25, 0.3, concreteMat, false, true);
   }
-  addSolidBox(-15.6, -1.0, 0.5, 0.38, 1.0, 11.4, concreteMat, true);
+  addSolidBox(-15.6, -1.0, 0.5, 0.38, 1.0, 11.4, concreteMat, true, false);
 
-  // --- 7. LIVING NIGHT MEGACITY SKYLINE ---
+  // --- 7. MISTY DISTANT NIGHT SKYLINE (single material InstancedMesh = 1 draw call!) ---
   const rng = seededRandom(9012);
-  const bCount = 135;
+  const bCount = 110;
   const bGeo = new THREE.BoxGeometry(1, 1, 1);
   const bMat = new THREE.MeshStandardMaterial({
     map: textures.cityFacade.map,
-    emissive: new THREE.Color('#ffffff'),
+    emissive: new THREE.Color('#c8d4e0'),
     emissiveMap: textures.cityFacade.emissiveMap,
-    emissiveIntensity: 0.48,
-    roughness: 0.8,
-    metalness: 0.18,
+    emissiveIntensity: 0.22,
+    roughness: 0.9,
+    metalness: 0.1,
   });
-  const roofMat = new THREE.MeshStandardMaterial({ color: '#0c1016', roughness: 0.92, metalness: 0.08 });
-  const skyline = new THREE.InstancedMesh(bGeo, [bMat, bMat, roofMat, roofMat, bMat, bMat], bCount);
+  const skyline = new THREE.InstancedMesh(bGeo, bMat, bCount);
   const dummy = new THREE.Object3D();
-  const spireBeacons: { mesh: THREE.Mesh; phase: number }[] = [];
-  const spireGeo = new THREE.SphereGeometry(0.75, 6, 6);
-  const spireMat = new THREE.MeshBasicMaterial({ color: '#e63b30' });
+  const spireBeacons: { x: number; y: number; z: number; phase: number }[] = [];
 
   for (let i = 0; i < bCount; i++) {
     const angle = (i / bCount) * Math.PI * 2 + (rng() - 0.5) * 0.16;
@@ -494,14 +453,17 @@ export function createEnvironment(
     skyline.setMatrixAt(i, dummy.matrix);
 
     if (i % 8 === 0 && topY > -6) {
-      const sp = new THREE.Mesh(spireGeo, spireMat);
-      sp.position.set(x, topY + 1.1, z);
-      group.add(sp);
-      spireBeacons.push({ mesh: sp, phase: rng() * Math.PI * 2 });
+      spireBeacons.push({ x, y: topY + 1.1, z, phase: rng() * Math.PI * 2 });
     }
   }
   skyline.instanceMatrix.needsUpdate = true;
   group.add(skyline);
+
+  const spireGeo = new THREE.SphereGeometry(0.65, 5, 5);
+  const spireMat = new THREE.MeshBasicMaterial({ color: '#b8322a' });
+  const spireMesh = new THREE.InstancedMesh(spireGeo, spireMat, Math.max(1, spireBeacons.length));
+  if (spireBeacons.length === 0) spireMesh.visible = false;
+  group.add(spireMesh);
 
   // Moving distant aerial traffic / helicopter lights gliding through the night skyline!
   const flyCount = 24;
@@ -515,15 +477,6 @@ export function createEnvironment(
     speed: (0.04 + rng() * 0.08) * (rng() > 0.5 ? 1 : -1),
   }));
   group.add(flyMesh);
-
-  // Low city mist plane
-  const mist = new THREE.Mesh(
-    new THREE.CircleGeometry(420, 24),
-    new THREE.MeshBasicMaterial({ color: '#0e141f', transparent: true, opacity: 0.65, depthWrite: false }),
-  );
-  mist.rotation.x = -Math.PI / 2;
-  mist.position.y = -48;
-  group.add(mist);
 
   let staticDrawTimer = 0;
   let beaconState: 'idle' | 'ready' | 'active' = 'idle';
@@ -597,8 +550,14 @@ export function createEnvironment(
     elecFaultLed.visible = Math.sin(elapsed * 19.0) > -0.2;
     for (let i = 0; i < spireBeacons.length; i++) {
       const sp = spireBeacons[i];
-      sp.mesh.visible = Math.sin(elapsed * 1.8 + sp.phase) > 0.2;
+      const on = Math.sin(elapsed * 1.8 + sp.phase) > 0.2;
+      dummy.position.set(sp.x, sp.y, sp.z);
+      dummy.scale.setScalar(on ? 1 : 0);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      spireMesh.setMatrixAt(i, dummy.matrix);
     }
+    if (spireBeacons.length > 0) spireMesh.instanceMatrix.needsUpdate = true;
 
     if (beaconState === 'ready') {
       beaconGlow.intensity = 5.5 + Math.sin(elapsed * 6.0) * 3.0;
@@ -656,6 +615,13 @@ export function createEnvironment(
     });
   };
 
+  const setRooftopLightsOn = (on: boolean) => {
+    shackLight.intensity = on ? 10.5 : 0.4;
+    doorGlow.intensity = on ? 6.5 : 0.0;
+    shackBulbMat.color.set(on ? '#ffcb80' : '#2a2218');
+    doorLampMat.color.set(on ? '#ffb86b' : '#1a1612');
+  };
+
   return {
     group,
     staticColliders,
@@ -665,6 +631,7 @@ export function createEnvironment(
     electricalBoxPos,
     ventSteamPos,
     setBeaconState,
+    setRooftopLightsOn,
     envMap,
     sampleGroundHeight,
     isPositionBlocked,

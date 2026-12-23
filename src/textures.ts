@@ -261,53 +261,57 @@ function createBrickTexture(anisotropy: number): PbrTextureSet {
   const [cHeight, hCtx] = makeCanvas(size, size);
   const [cRough, rough] = makeCanvas(size, size);
 
-  // Mortar base
-  col.fillStyle = '#25262a';
+  // Dark weathered industrial concrete & corrugated steel cladding (zero red brick!)
+  col.fillStyle = '#20242a';
   col.fillRect(0, 0, size, size);
-  hCtx.fillStyle = '#303030';
+  hCtx.fillStyle = '#7a7a7a';
   hCtx.fillRect(0, 0, size, size);
-  rough.fillStyle = '#e5e5e5';
+  rough.fillStyle = '#c8c8c8';
   rough.fillRect(0, 0, size, size);
 
-  const rows = 12;
-  const cols = 4;
-  const bh = size / rows;
-  const bw = size / cols;
-
-  for (let r = 0; r < rows; r++) {
-    const offset = (r % 2) * (bw * 0.5);
-    for (let c = -1; c <= cols; c++) {
-      const x = c * bw + offset + 2;
-      const y = r * bh + 2;
-      const red = 62 + Math.floor(rng() * 28);
-      const grn = 42 + Math.floor(rng() * 18);
-      const blu = 38 + Math.floor(rng() * 14);
-      col.fillStyle = `rgb(${red},${grn},${blu})`;
-      col.fillRect(x, y, bw - 4, bh - 4);
-
-      const hv = 148 + Math.floor(rng() * 55);
-      hCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
-      hCtx.fillRect(x, y, bw - 4, bh - 4);
-
-      const rv = 155 + Math.floor(rng() * 70);
-      rough.fillStyle = `rgb(${rv},${rv},${rv})`;
-      rough.fillRect(x, y, bw - 4, bh - 4);
-    }
+  // Subtle vertical corrugated metal seams
+  for (let x = 0; x < size; x += 16) {
+    col.fillStyle = x % 32 === 0 ? 'rgba(10,12,16,0.45)' : 'rgba(62,70,80,0.16)';
+    col.fillRect(x, 0, 5, size);
+    hCtx.fillStyle = x % 32 === 0 ? '#505050' : '#a8a8a8';
+    hCtx.fillRect(x, 0, 6, size);
+    rough.fillStyle = x % 32 === 0 ? '#b2b2b2' : '#969696';
+    rough.fillRect(x, 0, 5, size);
   }
 
-  // Wet damp darkening streaks
-  for (let i = 0; i < 65; i++) {
+  // Horizontal panel joint lines + rivets
+  for (let y = 0; y < size; y += 128) {
+    col.fillStyle = 'rgba(6,8,12,0.75)';
+    col.fillRect(0, y, size, 3);
+    hCtx.fillStyle = '#202020';
+    hCtx.fillRect(0, y, size, 4);
+  }
+
+  // Rain grime, damp darkening, subtle muted rust streaks
+  for (let i = 0; i < 85; i++) {
     const x = rng() * size;
-    col.fillStyle = `rgba(10,12,16,${0.08 + rng() * 0.14})`;
-    col.fillRect(x, 0, 3 + rng() * 6, 80 + rng() * 176);
-    rough.fillStyle = 'rgba(70,70,70,0.28)';
-    rough.fillRect(x, 0, 3 + rng() * 6, 80 + rng() * 176);
+    const len = 45 + rng() * 210;
+    const rust = rng() > 0.78;
+    col.fillStyle = rust
+      ? `rgba(62, 42, 32, ${0.14 + rng() * 0.14})`
+      : `rgba(8, 11, 15, ${0.12 + rng() * 0.22})`;
+    col.fillRect(x, 0, 2 + rng() * 5, len);
+    rough.fillStyle = rust ? 'rgba(210,210,210,0.35)' : 'rgba(55,55,55,0.42)';
+    rough.fillRect(x, 0, 2 + rng() * 5, len);
+  }
+
+  for (let i = 0; i < 2000; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const v = 24 + Math.floor(rng() * 26);
+    col.fillStyle = `rgb(${v},${v + 3},${v + 6})`;
+    col.fillRect(x, y, 2, 2);
   }
 
   return {
-    map: toTexture(cCol, 2, 1.5, true, anisotropy),
-    normalMap: toTexture(buildNormalCanvas(cHeight, 3.4), 2, 1.5, false, anisotropy),
-    roughnessMap: toTexture(cRough, 2, 1.5, false, anisotropy),
+    map: toTexture(cCol, 2, 1, true, anisotropy),
+    normalMap: toTexture(buildNormalCanvas(cHeight, 2.5), 2, 1, false, anisotropy),
+    roughnessMap: toTexture(cRough, 2, 1, false, anisotropy),
   };
 }
 
@@ -569,21 +573,21 @@ function createCityFacade(anisotropy: number): { map: THREE.CanvasTexture; emiss
   const rh = height / rows;
 
   for (let r = 1; r < rows - 1; r++) {
-    const isMech = r % 16 === 0;
-    const litChance = isMech ? 0 : rng() > 0.35 ? 0.28 : 0.06;
+    const isMech = r % 12 === 0;
+    const litChance = isMech ? 0 : rng() > 0.6 ? 0.055 : 0.015;
     for (let c = 1; c < cols - 1; c++) {
-      const x = c * cw + 1.5;
-      const y = r * rh + 1.8;
-      col.fillStyle = isMech ? '#080b10' : '#111824';
-      col.fillRect(x, y, cw - 3, rh - 3.4);
+      const x = c * cw + 2;
+      const y = r * rh + 2.2;
+      col.fillStyle = isMech ? '#06080c' : '#0b1017';
+      col.fillRect(x, y, cw - 4, rh - 4.4);
 
       if (rng() < litChance) {
-        const warm = rng() > 0.28;
-        const a = 0.35 + rng() * 0.55;
+        const warm = rng() > 0.35;
+        const a = 0.18 + rng() * 0.28;
         emis.fillStyle = warm
-          ? `rgba(255, ${182 + Math.floor(rng() * 38)}, ${108 + Math.floor(rng() * 35)}, ${a})`
-          : `rgba(170, ${204 + Math.floor(rng() * 34)}, 235, ${a})`;
-        emis.fillRect(x, y, cw - 3, rh - 3.4);
+          ? `rgba(215, ${160 + Math.floor(rng() * 32)}, ${105 + Math.floor(rng() * 24)}, ${a})`
+          : `rgba(130, ${160 + Math.floor(rng() * 24)}, 192, ${a})`;
+        emis.fillRect(x, y, cw - 4, rh - 4.4);
       }
     }
   }
@@ -615,60 +619,51 @@ function createAlienChitin(anisotropy: number): PbrTextureSet {
   const [cCol, col] = makeCanvas(size, size);
   const [cHeight, hCtx] = makeCanvas(size, size);
   const [cRough, rough] = makeCanvas(size, size);
-  const [cEmis, emis] = makeCanvas(size, size);
 
-  col.fillStyle = '#0e1319';
+  // Dark organic matte-damp charcoal skin — ZERO white/cyan grid lines or glowing veins!
+  col.fillStyle = '#15181e';
   col.fillRect(0, 0, size, size);
-  hCtx.fillStyle = '#606060';
+  hCtx.fillStyle = '#787878';
   hCtx.fillRect(0, 0, size, size);
-  rough.fillStyle = '#3c3c3c';
+  rough.fillStyle = '#686868';
   rough.fillRect(0, 0, size, size);
-  emis.fillStyle = '#000000';
-  emis.fillRect(0, 0, size, size);
 
-  // Ribbed exoskeleton plates & subtle wet organic sheen
-  for (let y = 0; y < size; y += 16) {
-    const shade = 14 + Math.floor(rng() * 14);
-    col.fillStyle = `rgb(${shade},${shade + 4},${shade + 9})`;
-    col.fillRect(0, y, size, 12);
-    hCtx.fillStyle = '#b4b4b4';
-    hCtx.fillRect(0, y + 2, size, 8);
-    rough.fillStyle = '#242424';
-    rough.fillRect(0, y + 2, size, 8);
-  }
-  // Organic branching veins with faint cyan bioluminescent pulse channel
-  for (let i = 0; i < 22; i++) {
-    let x = rng() * size;
-    let y = rng() * size;
-    col.strokeStyle = 'rgba(20, 32, 42, 0.9)';
-    hCtx.strokeStyle = '#ececec';
-    emis.strokeStyle = `rgba(92, 178, 205, ${0.18 + rng() * 0.25})`;
-    col.lineWidth = 2.2;
-    hCtx.lineWidth = 3.0;
-    emis.lineWidth = 1.4;
+  // Subtle organic mottling and fine skin pores
+  for (let i = 0; i < 160; i++) {
+    const cx = rng() * size;
+    const cy = rng() * size;
+    const r = 6 + rng() * 22;
+    const g = col.createRadialGradient(cx, cy, 1, cx, cy, r);
+    const s = 14 + Math.floor(rng() * 14);
+    g.addColorStop(0, `rgba(${s},${s + 2},${s + 4},0.35)`);
+    g.addColorStop(1, 'rgba(18,21,26,0)');
+    col.fillStyle = g;
     col.beginPath();
-    hCtx.beginPath();
-    emis.beginPath();
-    col.moveTo(x, y);
-    hCtx.moveTo(x, y);
-    emis.moveTo(x, y);
-    for (let s = 0; s < 7; s++) {
-      x += (rng() - 0.5) * 34;
-      y += 14 + rng() * 20;
-      col.lineTo(x, y);
-      hCtx.lineTo(x, y);
-      emis.lineTo(x, y);
-    }
-    col.stroke();
-    hCtx.stroke();
-    emis.stroke();
+    col.arc(cx, cy, r, 0, Math.PI * 2);
+    col.fill();
+
+    const rg = rough.createRadialGradient(cx, cy, 1, cx, cy, r);
+    const rv = 55 + Math.floor(rng() * 95);
+    rg.addColorStop(0, `rgba(${rv},${rv},${rv},0.42)`);
+    rg.addColorStop(1, 'rgba(104,104,104,0)');
+    rough.fillStyle = rg;
+    rough.beginPath();
+    rough.arc(cx, cy, r, 0, Math.PI * 2);
+    rough.fill();
+  }
+
+  for (let i = 0; i < 3200; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const hv = 90 + Math.floor(rng() * 72);
+    hCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+    hCtx.fillRect(x, y, 2, 2);
   }
 
   return {
-    map: toTexture(cCol, 1, 2, true, anisotropy),
-    normalMap: toTexture(buildNormalCanvas(cHeight, 2.4), 1, 2, false, anisotropy),
-    roughnessMap: toTexture(cRough, 1, 2, false, anisotropy),
-    emissiveMap: toTexture(cEmis, 1, 2, true, anisotropy),
+    map: toTexture(cCol, 1, 1, true, anisotropy),
+    normalMap: toTexture(buildNormalCanvas(cHeight, 1.4), 1, 1, false, anisotropy),
+    roughnessMap: toTexture(cRough, 1, 1, false, anisotropy),
   };
 }
 

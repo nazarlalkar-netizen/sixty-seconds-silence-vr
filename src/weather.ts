@@ -10,8 +10,8 @@ export interface WeatherHandle {
   dispose: () => void;
 }
 
-const RAIN_COUNT = 380;
-const RIPPLE_COUNT = 42;
+const RAIN_COUNT = 200;
+const RIPPLE_COUNT = 24;
 
 interface DropState {
   ox: number;

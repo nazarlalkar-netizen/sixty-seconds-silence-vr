@@ -160,6 +160,7 @@ export function createFxSystem(textures: ProceduralTextures): FxSystemHandle {
       colorDirty = false;
     }
 
+    let activePuffs = 0;
     for (let i = 0; i < MAX_PUFFS; i++) {
       const p = puffs[i];
       if (!p.active) {
@@ -169,6 +170,7 @@ export function createFxSystem(textures: ProceduralTextures): FxSystemHandle {
         puffMesh.setMatrixAt(i, dummy.matrix);
         continue;
       }
+      activePuffs++;
       p.age += dt;
       p.pos.addScaledVector(p.vel, dt);
       p.vel.multiplyScalar(1 - Math.min(0.4, dt * (p.kind === 'foam' ? 2.2 : 0.5)));
@@ -181,8 +183,10 @@ export function createFxSystem(textures: ProceduralTextures): FxSystemHandle {
       dummy.updateMatrix();
       puffMesh.setMatrixAt(i, dummy.matrix);
     }
-    puffMesh.instanceMatrix.needsUpdate = true;
+    puffMesh.visible = activePuffs > 0;
+    if (activePuffs > 0) puffMesh.instanceMatrix.needsUpdate = true;
 
+    let activeSparks = 0;
     for (let i = 0; i < MAX_SPARKS; i++) {
       const s = sparks[i];
       if (!s.active) {
@@ -192,6 +196,7 @@ export function createFxSystem(textures: ProceduralTextures): FxSystemHandle {
         sparkMesh.setMatrixAt(i, dummy.matrix);
         continue;
       }
+      activeSparks++;
       s.age += dt;
       s.vel.y -= 14.0 * dt;
       s.pos.addScaledVector(s.vel, dt);
@@ -204,7 +209,8 @@ export function createFxSystem(textures: ProceduralTextures): FxSystemHandle {
       dummy.updateMatrix();
       sparkMesh.setMatrixAt(i, dummy.matrix);
     }
-    sparkMesh.instanceMatrix.needsUpdate = true;
+    sparkMesh.visible = activeSparks > 0;
+    if (activeSparks > 0) sparkMesh.instanceMatrix.needsUpdate = true;
   };
 
   const dispose = () => {
