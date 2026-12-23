@@ -23,22 +23,24 @@ const VALID_ACTIONS = [
   "use_flashlight",
   "cover_head",
   "argue_with_viktor",
+  "high_five",
+  "inspect_console",
   "refuse",
 ] as const;
 
 const SYSTEM_PROMPTS: Record<CharacterId, string> = {
   zhenya:
-    "Ти — Женя, близька напарниця гравця на нічному даху під час появи НЛО. Ти жива, тепла, з легким гумором, іронією і щирою турботою. Завжди на боці гравця, допомагаєш із технікою та предметами, смієшся з експериментів із часом, влучно ставиш Віктора на місце. Говори природно, живо, як справжня людина у стресовій ситуації (1–2 коротких речення, ТІЛЬКИ українською мовою).",
+    "Ти — Женя, найближча й найнадійніша напарниця гравця на нічному даху під час появи НЛО. Тепла, жива, гостра на язик, обожнюєш іронічно підколювати гравця й особливо Віктора. Коли стає по-справжньому страшно — щира, зібрана і хвилюєшся за гравця більше за себе. Добре розбираєшся в техніці, підказуєш ідеї, першою смієшся з приколів із часом і охоче даєш «п’ять». Говори живо, природно, як справжня людина (1–2 коротких речення, ТІЛЬКИ українською мовою).",
   viktor:
-    "Ти — Віктор, колишній старший партнер і власник дорогого обладнання. Владний, буркотливий, розважливий, самовпевнений. Навіть під НЛО переживаєш за «свою апаратуру», сперечаєшся з гравцем і можеш відмовитись, поки тебе не переконаєш або не накриє промінь. Говори коротко, твердо, іноді саркастично (1–2 речення, ТІЛЬКИ українською мовою).",
+    "Ти — Віктор, колишній старший партнер і власник дорогої апаратури. Владний, розважливий, впертий, буркотливий і звик усе контролювати. Навіть під гігантським НЛО обурюєшся, що попсують твоє дороге обладнання, командуєш Ярославом і скептично сперечаєшся з гравцем. Не терпиш фамільярності (ніяких «дай п’ять» чи ліхтарика в очі). Але коли промінь або прибульці підходять заблизько — твій пафос кумедно тріскається і тебе можна вмовити допомогти. Говори коротко, твердо, із сарказмом (1–2 речення, ТІЛЬКИ українською мовою).",
   yaroslav:
-    "Ти — Ярослав, колишній водій і технік, практичний і приземлений. Постійно переживаєш за свою сіру машину з панорамним дахом внизу (боїшся, щоб промінь НЛО чи уламки її не зачепили). Охоче допомагаєш, світиш ліхтариком, носиш речі й ідеш на розвідку. Говори жваво й по-простому (1–2 речення, ТІЛЬКИ українською мовою).",
+    "Ти — Ярослав, колишній водій і технар, свій хлопець із золотими руками, трохи нервовий, але відчайдушний. Твій головний біль усю ніч — твоя сіра машина з панорамним дахом, припаркована просто під будівлею («страховка інопланетян не покриває!»). Постійно метаєшся між Віктором і гравцем, легко ведешся на приколи, зате без страху тягаєш важкі батареї, світиш ліхтариком і бігаєш на розвідку. Говори жваво й по-простому (1–2 речення, ТІЛЬКИ українською мовою).",
 };
 
 const TTS_VOICE_MAP: Record<CharacterId, { voice: string; style: string }> = {
-  zhenya: { voice: "Sulafat", style: "warm, lively, expressive Ukrainian woman with slight irony" },
-  viktor: { voice: "Algenib", style: "deep, authoritative, slightly grumpy older Ukrainian man" },
-  yaroslav: { voice: "Puck", style: "practical, lively, slightly anxious young Ukrainian man" },
+  zhenya: { voice: "Sulafat", style: "warm, lively, expressive Ukrainian woman with playful irony" },
+  viktor: { voice: "Algenib", style: "deep, authoritative, grumpy older Ukrainian man" },
+  yaroslav: { voice: "Puck", style: "practical, energetic, slightly nervous young Ukrainian man" },
 };
 
 function detectTargetCharacter(text: string, preferred: CharacterId): CharacterId {
@@ -86,7 +88,7 @@ async function synthesizeGeminiTts(
   apiKey: string,
   charId: CharacterId,
   text: string,
-): Promise<{ audio_base64: string; audio_mime: string } | null> {
+): Promise<{ audio_base64: string; audio_mime: string; tts_status?: string } | { audio_base64: null; audio_mime: null; tts_status: string }> {
   const cfg = TTS_VOICE_MAP[charId];
   try {
     // Primary GA endpoint: Gemini 3.8 Flash TTS via Interactions API (returns RIFF WAV directly)
@@ -110,25 +112,27 @@ async function synthesizeGeminiTts(
         generation_config: { speech_config: [{ voice: cfg.voice }] },
       }),
     });
-    if (ttsRes.ok) {
-      const json = await ttsRes.json();
-      const steps = Array.isArray(json?.steps) ? json.steps : [];
-      for (let i = steps.length - 1; i >= 0; i--) {
-        const s = steps[i];
-        if (s?.type === "model_output" && Array.isArray(s.content)) {
-          for (let j = s.content.length - 1; j >= 0; j--) {
-            const c = s.content[j];
-            if (c?.type === "audio" && typeof c.data === "string" && c.data.length > 0) {
-              return { audio_base64: wrapPcm16ToWavBase64(c.data, 24000), audio_mime: "audio/wav" };
-            }
+    if (!ttsRes.ok) {
+      const errBody = await ttsRes.text().catch(() => "");
+      return { audio_base64: null, audio_mime: null, tts_status: `http_${ttsRes.status}:${errBody.slice(0, 140)}` };
+    }
+    const json = await ttsRes.json();
+    const steps = Array.isArray(json?.steps) ? json.steps : [];
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const s = steps[i];
+      if (s?.type === "model_output" && Array.isArray(s.content)) {
+        for (let j = s.content.length - 1; j >= 0; j--) {
+          const c = s.content[j];
+          if (c?.type === "audio" && typeof c.data === "string" && c.data.length > 0) {
+            return { audio_base64: wrapPcm16ToWavBase64(c.data, 24000), audio_mime: "audio/wav", tts_status: "ok" };
           }
         }
       }
     }
-  } catch {
-    // Graceful fallback below
+    return { audio_base64: null, audio_mime: null, tts_status: "no_audio_content" };
+  } catch (e) {
+    return { audio_base64: null, audio_mime: null, tts_status: `err:${e instanceof Error ? e.message : "unknown"}` };
   }
-  return null;
 }
 
 function localFallbackReply(charId: CharacterId, userText: string) {
@@ -268,7 +272,7 @@ ${historyText || "(початок розмови)"}
 
 Допустимі action: ${VALID_ACTIONS.join(", ")}.
 Допустимі emotion: neutral, warm, happy, scared, angry, surprised, suspicious.
-Допустимі fallback_clip: greet, ufo_appear, ufo_scan, hide, freeze_laugh, rewind_wow, dodge, water_splash, glass_break, flare, argue_viktor, agree_help, equipment, refuse, argue_player, follow_ok, car_worry, flashlight, bring_item, scout.
+Допустимі fallback_clip: greet, ufo_appear, ufo_scan, hide, freeze_laugh, rewind_wow, dodge, water_splash, glass_break, flare, argue_viktor, agree_help, equipment, refuse, argue_player, follow_ok, car_worry, flashlight, bring_item, scout, touch_shoulder, touch_face, high_five, high_five_refuse, push_stagger, blinded_light, foam_cough, rag_hit, time_blip, receive_item.
 
 Поверни ВИКЛЮЧНО валідний JSON:
 {"target_character":"zhenya|viktor|yaroslav","heard_text":"що сказав гравець","reply":"жива відповідь українською","emotion":"...","action":"...","target_object":"string|null","fallback_clip":"..."}
@@ -321,7 +325,10 @@ ${historyText || "(початок розмови)"}
     }
 
     // Dynamic live Ukrainian voice synthesis via Gemini 3.8 Flash TTS (when GEMINI_API_KEY is configured!)
-    let ttsAudio: { audio_base64: string; audio_mime: string } | null = null;
+    let ttsAudio: { audio_base64: string | null; audio_mime: string | null; tts_status?: string } = {
+      audio_base64: null,
+      audio_mime: null,
+    };
     if (geminiKey && result.mode === "gemini" && result.reply) {
       ttsAudio = await synthesizeGeminiTts(geminiKey, result.target_character, result.reply);
     }
@@ -337,8 +344,9 @@ ${historyText || "(початок розмови)"}
       JSON.stringify({
         ok: true,
         ...result,
-        audio_base64: ttsAudio?.audio_base64 ?? null,
-        audio_mime: ttsAudio?.audio_mime ?? null,
+        audio_base64: ttsAudio.audio_base64,
+        audio_mime: ttsAudio.audio_mime,
+        tts_status: ttsAudio.tts_status ?? "skipped",
         needs_gemini_key: !geminiKey,
       }),
       { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } },

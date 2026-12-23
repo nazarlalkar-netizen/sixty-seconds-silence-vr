@@ -16,9 +16,11 @@ export interface ProceduralTextures {
   crateWood: PbrTextureSet;
   clothFabric: PbrTextureSet;
   helipad: PbrTextureSet;
+  alienChitin: PbrTextureSet;
   cityFacade: { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture };
   softGlow: THREE.CanvasTexture;
   smokePuff: THREE.CanvasTexture;
+  contactShadow: THREE.CanvasTexture;
 }
 
 function seededRandom(seed: number): () => number {
@@ -159,17 +161,17 @@ function createWetAsphalt(anisotropy: number): PbrTextureSet {
     rough.stroke();
   }
 
-  // Organic rain puddles: low roughness (mirror-like wet sky reflections!) + flat height
-  for (let p = 0; p < 3; p++) {
-    const bx = 70 + rng() * (size - 140);
-    const by = 70 + rng() * (size - 140);
-    for (let l = 0; l < 11; l++) {
-      const cx = bx + (rng() - 0.5) * 145;
-      const cy = by + (rng() - 0.5) * 130;
-      const r = 24 + rng() * 58;
-      const rg = rough.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
-      rg.addColorStop(0, 'rgba(14,14,14,0.92)');
-      rg.addColorStop(0.55, 'rgba(38,38,38,0.65)');
+  // Organic rain puddles: low roughness (mirror-like wet sky/lightning/flare reflections!) + flat height
+  for (let p = 0; p < 5; p++) {
+    const bx = 60 + rng() * (size - 120);
+    const by = 60 + rng() * (size - 120);
+    for (let l = 0; l < 12; l++) {
+      const cx = bx + (rng() - 0.5) * 150;
+      const cy = by + (rng() - 0.5) * 135;
+      const r = 26 + rng() * 62;
+      const rg = rough.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
+      rg.addColorStop(0, 'rgba(6,6,6,0.97)');
+      rg.addColorStop(0.58, 'rgba(22,22,22,0.78)');
       rg.addColorStop(1, 'rgba(180,180,180,0)');
       rough.fillStyle = rg;
       rough.beginPath();
@@ -177,7 +179,7 @@ function createWetAsphalt(anisotropy: number): PbrTextureSet {
       rough.fill();
 
       const cg = col.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
-      cg.addColorStop(0, 'rgba(12,15,20,0.45)');
+      cg.addColorStop(0, 'rgba(8,12,18,0.56)');
       cg.addColorStop(1, 'rgba(12,15,20,0)');
       col.fillStyle = cg;
       col.beginPath();
@@ -185,7 +187,7 @@ function createWetAsphalt(anisotropy: number): PbrTextureSet {
       col.fill();
 
       const hg = hCtx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
-      hg.addColorStop(0, 'rgba(128,128,128,0.92)');
+      hg.addColorStop(0, 'rgba(128,128,128,0.95)');
       hg.addColorStop(1, 'rgba(128,128,128,0)');
       hCtx.fillStyle = hg;
       hCtx.beginPath();
@@ -607,6 +609,69 @@ function createRadialSprite(inner: string, mid: string): THREE.CanvasTexture {
   return tex;
 }
 
+function createAlienChitin(anisotropy: number): PbrTextureSet {
+  const size = 256;
+  const rng = seededRandom(77319);
+  const [cCol, col] = makeCanvas(size, size);
+  const [cHeight, hCtx] = makeCanvas(size, size);
+  const [cRough, rough] = makeCanvas(size, size);
+  const [cEmis, emis] = makeCanvas(size, size);
+
+  col.fillStyle = '#0e1319';
+  col.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#606060';
+  hCtx.fillRect(0, 0, size, size);
+  rough.fillStyle = '#3c3c3c';
+  rough.fillRect(0, 0, size, size);
+  emis.fillStyle = '#000000';
+  emis.fillRect(0, 0, size, size);
+
+  // Ribbed exoskeleton plates & subtle wet organic sheen
+  for (let y = 0; y < size; y += 16) {
+    const shade = 14 + Math.floor(rng() * 14);
+    col.fillStyle = `rgb(${shade},${shade + 4},${shade + 9})`;
+    col.fillRect(0, y, size, 12);
+    hCtx.fillStyle = '#b4b4b4';
+    hCtx.fillRect(0, y + 2, size, 8);
+    rough.fillStyle = '#242424';
+    rough.fillRect(0, y + 2, size, 8);
+  }
+  // Organic branching veins with faint cyan bioluminescent pulse channel
+  for (let i = 0; i < 22; i++) {
+    let x = rng() * size;
+    let y = rng() * size;
+    col.strokeStyle = 'rgba(20, 32, 42, 0.9)';
+    hCtx.strokeStyle = '#ececec';
+    emis.strokeStyle = `rgba(92, 178, 205, ${0.18 + rng() * 0.25})`;
+    col.lineWidth = 2.2;
+    hCtx.lineWidth = 3.0;
+    emis.lineWidth = 1.4;
+    col.beginPath();
+    hCtx.beginPath();
+    emis.beginPath();
+    col.moveTo(x, y);
+    hCtx.moveTo(x, y);
+    emis.moveTo(x, y);
+    for (let s = 0; s < 7; s++) {
+      x += (rng() - 0.5) * 34;
+      y += 14 + rng() * 20;
+      col.lineTo(x, y);
+      hCtx.lineTo(x, y);
+      emis.lineTo(x, y);
+    }
+    col.stroke();
+    hCtx.stroke();
+    emis.stroke();
+  }
+
+  return {
+    map: toTexture(cCol, 1, 2, true, anisotropy),
+    normalMap: toTexture(buildNormalCanvas(cHeight, 2.4), 1, 2, false, anisotropy),
+    roughnessMap: toTexture(cRough, 1, 2, false, anisotropy),
+    emissiveMap: toTexture(cEmis, 1, 2, true, anisotropy),
+  };
+}
+
 export function createProceduralTextures(renderer: THREE.WebGLRenderer): ProceduralTextures {
   const anisotropy = renderer.capabilities.getMaxAnisotropy();
   return {
@@ -618,8 +683,10 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     crateWood: createCrateWood(anisotropy),
     clothFabric: createClothFabric(anisotropy),
     helipad: createHelipadTexture(anisotropy),
+    alienChitin: createAlienChitin(anisotropy),
     cityFacade: createCityFacade(anisotropy),
     softGlow: createRadialSprite('rgba(255,255,255,0.95)', 'rgba(195,220,245,0.32)'),
     smokePuff: createRadialSprite('rgba(220,226,232,0.72)', 'rgba(155,165,178,0.28)'),
+    contactShadow: createRadialSprite('rgba(0,0,0,0.68)', 'rgba(0,0,0,0.28)'),
   };
 }

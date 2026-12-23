@@ -14,6 +14,8 @@ export type NpcAction =
   | 'use_flashlight'
   | 'cover_head'
   | 'argue_with_viktor'
+  | 'high_five'
+  | 'inspect_console'
   | 'refuse';
 
 export type NpcEmotion = 'neutral' | 'warm' | 'happy' | 'scared' | 'angry' | 'surprised' | 'suspicious';

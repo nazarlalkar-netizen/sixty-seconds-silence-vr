@@ -81,6 +81,25 @@
       </div>
     </header>
 
+    <!-- Story objective pill -->
+    <div id="objective-pill" class="objective-pill" hidden aria-live="polite"></div>
+
+    <!-- Stage 5 Final Choice / Complete Dialog -->
+    <div id="choice-overlay" class="choice-overlay" hidden role="dialog" aria-labelledby="choice-title">
+      <div class="choice-card">
+        <p class="eyebrow" id="choice-eyebrow">ФІНАЛЬНИЙ ВИБІР · 60 СЕКУНД ТИШІ</p>
+        <h2 id="choice-title">Обери дію</h2>
+        <div id="choice-buttons" class="entry-actions">
+          <button id="choice-pulse-btn" type="button" class="btn btn-primary">АКТИВУВАТИ ІМПУЛЬС</button>
+          <button id="choice-protect-btn" type="button" class="btn btn-secondary">ПРИКРИТИ НАПАРНИКІВ</button>
+        </div>
+        <div id="complete-buttons" class="entry-actions" hidden>
+          <button id="replay-story-btn" type="button" class="btn btn-primary">ГРАТИ ЗНОВУ</button>
+          <button id="go-sandbox-btn" type="button" class="btn btn-secondary">ВІЛЬНА ГРА (ПІСОЧНИЦЯ)</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Ukrainian dialogue / radio subtitles -->
     <div id="subtitle-bar" class="subtitle-bar" hidden aria-live="polite">
       <span id="subtitle-speaker" class="subtitle-speaker"></span>

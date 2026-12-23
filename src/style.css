@@ -147,6 +147,52 @@ body { position: fixed; inset: 0; overflow: hidden; user-select: none; }
 .hud-btn-mic[aria-pressed='true'] { border-color: #df6960; background: rgba(223, 105, 96, 0.35); color: #fff; }
 .hud-btn-vad[aria-pressed='true'] { border-color: #7ae3a8; background: rgba(72, 180, 122, 0.28); color: #e2fff0; }
 
+.objective-pill {
+  position: fixed;
+  top: calc(4.2rem + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 11;
+  max-width: min(92vw, 40rem);
+  padding: 0.36rem 0.9rem;
+  border-radius: 999px;
+  background: rgba(9, 14, 21, 0.78);
+  border: 1px solid rgba(157, 196, 222, 0.35);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  color: #dce9f5;
+  text-align: center;
+  backdrop-filter: blur(10px);
+  pointer-events: none;
+}
+
+.choice-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(5, 8, 13, 0.45);
+  backdrop-filter: blur(6px);
+}
+.choice-card {
+  width: min(92vw, 34rem);
+  padding: 1.4rem 1.6rem;
+  border-radius: 14px;
+  background: var(--surface-strong);
+  border: 1px solid rgba(226, 162, 86, 0.45);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+  text-align: center;
+}
+.choice-card h2 {
+  margin: 0 0 1rem;
+  font-size: 1.4rem;
+  font-weight: 700;
+}
+
 .subtitle-bar {
   position: fixed; left: 50%; transform: translateX(-50%);
   bottom: calc(9.8rem + env(safe-area-inset-bottom, 0px)); z-index: 12;

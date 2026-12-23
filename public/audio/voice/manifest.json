@@ -47,6 +47,66 @@
     "agree_help": {
       "url": "./audio/voice/zhenya/agree_help.mp3",
       "text": "Звісно, я з тобою. Скажи що принести або куди йти — я вже на місці!"
+    },
+    "touch_shoulder": {
+      "url": "./audio/voice/zhenya/touch_shoulder.mp3",
+      "text": "О, не лякай так! Я вже подумала, це прибулець за плече хапає!"
+    },
+    "touch_face": {
+      "url": "./audio/voice/zhenya/touch_face.mp3",
+      "text": "Ей, ну не тицяй мені в обличчя, я ж серйозна напарниця!"
+    },
+    "high_five": {
+      "url": "./audio/voice/zhenya/high_five.mp3",
+      "text": "Є! Тримай п’ять! З таким напарником і НЛО не страшне!"
+    },
+    "push_stagger": {
+      "url": "./audio/voice/zhenya/push_stagger.mp3",
+      "text": "Ой-ой, легше! Не штовхайся на мокрому бетоні!"
+    },
+    "blinded_light": {
+      "url": "./audio/voice/zhenya/blinded_light.mp3",
+      "text": "Ай, сліпить! Прибери ліхтарик з очей, я ж не інопланетянка!"
+    },
+    "foam_cough": {
+      "url": "./audio/voice/zhenya/foam_cough.mp3",
+      "text": "Кхе-кхе! Ти серйозно мене піною обдав?! Давай краще на них!"
+    },
+    "rag_hit": {
+      "url": "./audio/voice/zhenya/rag_hit.mp3",
+      "text": "Тьху ти! Ще б ковдру мені на голову кинув!"
+    },
+    "time_blip": {
+      "url": "./audio/voice/zhenya/time_blip.mp3",
+      "text": "Чекай… ти щойно телепортувався, чи я вже перегрілась?"
+    },
+    "receive_item": {
+      "url": "./audio/voice/zhenya/receive_item.mp3",
+      "text": "О, дякую, беру! Скажи тільки, коли треба буде пустити в хід."
+    },
+    "story_s1_intro": {
+      "url": "./audio/voice/zhenya/story_s1_intro.mp3",
+      "text": "Гей, слухай… дощ такий, аж шкіра мурашками йде. Спробуй зупинити час годинником або кинути щось — побачиш прикол!"
+    },
+    "story_s3_coord": {
+      "url": "./audio/voice/zhenya/story_s3_coord.mp3",
+      "text": "Дивись на міст! Вони лізуть сюди! Кинь червону шашку або пшикни вогнегасником, я прикрию!"
+    },
+    "story_s4_battery": {
+      "url": "./audio/voice/zhenya/story_s4_battery.mp3",
+      "text": "Там на майданчику передавач! Притягни туди важку батарею — Ярослав може підсвітити!"
+    },
+    "story_s5_final": {
+      "url": "./audio/voice/zhenya/story_s5_final.mp3",
+      "text": "Шістдесят секунд! Або пускаємо імпульс, або тримаємо промінь і прикриваємо всіх. Рішення за тобою!"
+    },
+    "ending_pulse": {
+      "url": "./audio/voice/zhenya/ending_pulse.mp3",
+      "text": "Сигнал пішов! Дивись — тарілка відходить! Ми реально зробили це, чуєш?"
+    },
+    "ending_protect": {
+      "url": "./audio/voice/zhenya/ending_protect.mp3",
+      "text": "Ти витягнув нас усіх! Я завжди знала, що ти не кинеш своїх. Дякую…"
     }
   },
   "viktor": {
@@ -93,6 +153,54 @@
     "follow_ok": {
       "url": "./audio/voice/viktor/follow_ok.mp3",
       "text": "Гаразд… цього разу піду за тобою. Тільки тому, що нам треба вибратися звідси."
+    },
+    "touch_shoulder": {
+      "url": "./audio/voice/viktor/touch_shoulder.mp3",
+      "text": "Руки прибери! Я тобі не хлопець у черзі!"
+    },
+    "touch_face": {
+      "url": "./audio/voice/viktor/touch_face.mp3",
+      "text": "Ти що, геть глузд втратив? Не махай перед обличчям!"
+    },
+    "high_five_refuse": {
+      "url": "./audio/voice/viktor/high_five_refuse.mp3",
+      "text": "Ти серйозно? Над нами гігантське НЛО, а ти граєшся?"
+    },
+    "push_stagger": {
+      "url": "./audio/voice/viktor/push_stagger.mp3",
+      "text": "Обережніше! Тут апаратура на сотні тисяч!"
+    },
+    "blinded_light": {
+      "url": "./audio/voice/viktor/blinded_light.mp3",
+      "text": "Вимкни це зараз же! Ти мені сітківку спалиш!"
+    },
+    "foam_cough": {
+      "url": "./audio/voice/viktor/foam_cough.mp3",
+      "text": "Кхе… чорт забирай! Якщо ця піна потрапить у пульт — платитимеш!"
+    },
+    "rag_hit": {
+      "url": "./audio/voice/viktor/rag_hit.mp3",
+      "text": "Це що за клоунада? Забери цю ганчірку!"
+    },
+    "time_blip": {
+      "url": "./audio/voice/viktor/time_blip.mp3",
+      "text": "Що за чортівня? Ти щойно стояв там… а тепер тут?"
+    },
+    "receive_item": {
+      "url": "./audio/voice/viktor/receive_item.mp3",
+      "text": "Добре, потримаю. Хоч якась відповідальність."
+    },
+    "story_s1_grumble": {
+      "url": "./audio/voice/viktor/story_s1_grumble.mp3",
+      "text": "Ярославе, не чіпай дроти! Якщо датчики промокнуть — усіх розжену!"
+    },
+    "story_s2_refuse": {
+      "url": "./audio/voice/viktor/story_s2_refuse.mp3",
+      "text": "Я не кину обладнання! Воно дорожче за цю будівлю… хоча… біжімо в будку!"
+    },
+    "story_s5_help": {
+      "url": "./audio/voice/viktor/story_s5_help.mp3",
+      "text": "Гаразд! Хрін із тим залізом… вмикайте передавач, я притримаю двері!"
     }
   },
   "yaroslav": {
@@ -139,6 +247,54 @@
     "scout": {
       "url": "./audio/voice/yaroslav/scout.mp3",
       "text": "Гаразд, гляну, що там на переході… тільки прикривай мене, добре?"
+    },
+    "touch_shoulder": {
+      "url": "./audio/voice/yaroslav/touch_shoulder.mp3",
+      "text": "Ой-йой, мало серце не стало! Не підкрадайся так!"
+    },
+    "touch_face": {
+      "url": "./audio/voice/yaroslav/touch_face.mp3",
+      "text": "Ей, обережно! Мені ще очі потрібні, щоб за машиною дивитись!"
+    },
+    "high_five": {
+      "url": "./audio/voice/yaroslav/high_five.mp3",
+      "text": "Бам! Красава! Такого кадру ще ні в кого не було!"
+    },
+    "push_stagger": {
+      "url": "./audio/voice/yaroslav/push_stagger.mp3",
+      "text": "Ого! Ти чого штовхаєшся? Дах слизький, я ж не каскадер!"
+    },
+    "blinded_light": {
+      "url": "./audio/voice/yaroslav/blinded_light.mp3",
+      "text": "Ой, зайчики в очах! Світи на прибульців, а не на мене!"
+    },
+    "foam_cough": {
+      "url": "./audio/voice/yaroslav/foam_cough.mp3",
+      "text": "Кхе-кхе! Класно, тепер я ще й пахну як вогнегасник!"
+    },
+    "rag_hit": {
+      "url": "./audio/voice/yaroslav/rag_hit.mp3",
+      "text": "Гей! Ти мені всю зачіску зіпсував! Навіщо на голову?"
+    },
+    "time_blip": {
+      "url": "./audio/voice/yaroslav/time_blip.mp3",
+      "text": "Чекай… у мене щось в очах блимнуло! Це ти час крутиш?"
+    },
+    "receive_item": {
+      "url": "./audio/voice/yaroslav/receive_item.mp3",
+      "text": "Давай сюди, потримаю! Мої руки не тремтять… ну, майже."
+    },
+    "story_s1_car": {
+      "url": "./audio/voice/yaroslav/story_s1_car.mp3",
+      "text": "Та дивлюсь я вниз — моя сіра ластівка з панорамою стоїть… страховка ж НЛО не покриває!"
+    },
+    "story_s3_hint": {
+      "url": "./audio/voice/yaroslav/story_s3_hint.mp3",
+      "text": "Бери червону шашку або вогнегасник! Швирнемо їм під ноги — хай відволічуться!"
+    },
+    "story_s5_final": {
+      "url": "./audio/voice/yaroslav/story_s5_final.mp3",
+      "text": "Якщо виживемо — клянусь, поставлю машину в підземний паркінг назавжди!"
     }
   }
 }

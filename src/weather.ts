@@ -128,6 +128,19 @@ export function createWeatherSystem(): WeatherHandle {
     });
   }
 
+  // Tiny raindrop surface splash crowns bursting off puddles (1 InstancedMesh!)
+  const splashGeo = new THREE.ConeGeometry(0.055, 0.09, 6, 1, true);
+  const splashMat = new THREE.MeshBasicMaterial({
+    color: '#bcd2e6',
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const splashMesh = new THREE.InstancedMesh(splashGeo, splashMat, RIPPLE_COUNT);
+  splashMesh.frustumCulled = false;
+  group.add(splashMesh);
+
   const dummy = new THREE.Object3D();
 
   const update = (
@@ -142,6 +155,7 @@ export function createWeatherSystem(): WeatherHandle {
     const active = mode === 'storm';
     rainMesh.visible = active;
     rippleMesh.visible = active;
+    splashMesh.visible = active;
     if (!active) return;
 
     const windX = 1.4;
@@ -198,7 +212,7 @@ export function createWeatherSystem(): WeatherHandle {
     }
     rainMesh.instanceMatrix.needsUpdate = true;
 
-    // Expanding raindrop ripples on puddles across main roof & helipad
+    // Expanding raindrop ripples + micro surface splashes on puddles across main roof & helipad
     for (let i = 0; i < RIPPLE_COUNT; i++) {
       const rp = ripples[i];
       const scale = getLocalTimeScale(rp.x, rp.y, rp.z, timeMode, chronoDomes);
@@ -224,8 +238,21 @@ export function createWeatherSystem(): WeatherHandle {
       dummy.scale.set(s, 1, s);
       dummy.updateMatrix();
       rippleMesh.setMatrixAt(i, dummy.matrix);
+
+      // Brief splash crown right when drop hits surface (first 24% of ripple life)
+      if (progress < 0.24) {
+        const sp = Math.sin((progress / 0.24) * Math.PI);
+        dummy.position.set(rp.x, rp.y + sp * 0.045, rp.z);
+        dummy.rotation.set(Math.PI, i * 0.7, 0);
+        dummy.scale.set(0.6 + sp * 1.1, 0.5 + sp * 1.1, 0.6 + sp * 1.1);
+      } else {
+        dummy.scale.setScalar(0);
+      }
+      dummy.updateMatrix();
+      splashMesh.setMatrixAt(i, dummy.matrix);
     }
     rippleMesh.instanceMatrix.needsUpdate = true;
+    splashMesh.instanceMatrix.needsUpdate = true;
   };
 
   const dispose = () => {
@@ -233,6 +260,8 @@ export function createWeatherSystem(): WeatherHandle {
     dropMat.dispose();
     rippleGeo.dispose();
     rippleMat.dispose();
+    splashGeo.dispose();
+    splashMat.dispose();
   };
 
   return {

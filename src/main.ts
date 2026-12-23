@@ -30,9 +30,12 @@ interface DebugApi {
   askNpc: (text: string, who?: CharacterId) => Promise<NpcBrainResponse | null>;
   dismissOverlay: () => void;
   jump: () => void;
+  triggerStoryChoice: (choice: 'pulse' | 'protect') => void;
+  triggerBeacon: () => void;
   getState: () => {
     mode: TimeMode;
     gameMode: GameMode;
+    storyStage: string;
     charactersLoaded: boolean;
     ufoState: string;
     aliensVisible: boolean;
@@ -79,12 +82,23 @@ async function bootstrap(): Promise<void> {
   const chatInput = document.getElementById('chat-input') as HTMLInputElement;
   const vadBtn = document.getElementById('vad-btn') as HTMLButtonElement;
   const micBtn = document.getElementById('mic-btn') as HTMLButtonElement;
+  const objectivePill = document.getElementById('objective-pill') as HTMLDivElement;
+  const choiceOverlay = document.getElementById('choice-overlay') as HTMLDivElement;
+  const choiceEyebrow = document.getElementById('choice-eyebrow') as HTMLParagraphElement;
+  const choiceTitle = document.getElementById('choice-title') as HTMLHeadingElement;
+  const choiceButtons = document.getElementById('choice-buttons') as HTMLDivElement;
+  const completeButtons = document.getElementById('complete-buttons') as HTMLDivElement;
+  const choicePulseBtn = document.getElementById('choice-pulse-btn') as HTMLButtonElement;
+  const choiceProtectBtn = document.getElementById('choice-protect-btn') as HTMLButtonElement;
+  const replayStoryBtn = document.getElementById('replay-story-btn') as HTMLButtonElement;
+  const goSandboxBtn = document.getElementById('go-sandbox-btn') as HTMLButtonElement;
 
   let gameMode: GameMode = 'story';
   let activeSub: RadioSubtitle | null = null;
   let desktopJumpVel = 0;
   let desktopGrounded = true;
   let activeMicChar: CharacterId | null = null;
+  let prevTimeMode: TimeMode = 'frozen';
 
   const showSubtitle = (sub: RadioSubtitle | null) => {
     activeSub = sub;
@@ -159,7 +173,7 @@ async function bootstrap(): Promise<void> {
   const ufo = createRealisticUfo(textures);
   scene.add(ufo.group);
 
-  const aliens = createAliensSystem();
+  const aliens = createAliensSystem(textures);
   scene.add(aliens.group);
 
   const weather = createWeatherSystem();
@@ -189,6 +203,13 @@ async function bootstrap(): Promise<void> {
   let syncHud: () => void = () => undefined;
   const xrPulseRef: { fn: (h: 'left' | 'right' | 'both', i: number, d: number) => void } = { fn: () => undefined };
   let charsRef: ReturnType<typeof createCharactersSystem> | null = null;
+  let storyRef: ReturnType<typeof createStoryDirector> | null = null;
+  let lightningFlash = 0;
+  let thunderTimer = -1;
+  const triggerLightningNow = () => {
+    lightningFlash = 0.3;
+    thunderTimer = 1.65 + Math.random() * 0.7;
+  };
 
   const physics = await createPhysicsWorld(
     env.staticColliders,
@@ -197,31 +218,41 @@ async function bootstrap(): Promise<void> {
     (pos) => {
       chrono.spawnDome(pos, 3.5, 16);
       audio.playChronoOpen();
+      storyRef?.notifyDistraction();
       xrPulseRef.fn('both', 0.65, 110);
     },
     {
       onImpact: (evt) => {
         const k = evt.kindA !== 'static' ? evt.kindA : evt.kindB;
         if (k !== 'static') audio.playImpact(k, evt.speed);
-        // Alert aliens when objects hit nearby!
         if (evt.speed > 2.2) {
-          aliens.distractAt(new THREE.Vector3(evt.x, evt.y, evt.z), 5.0);
+          aliens.distractAt(new THREE.Vector3(evt.x, evt.y, evt.z), 5.5);
+          storyRef?.notifyDistraction();
         }
-        xrPulseRef.fn('both', Math.min(0.8, evt.speed / 10), 40);
+        xrPulseRef.fn('both', Math.min(0.85, evt.speed / 9), 42);
       },
       onShatter: () => {
         audio.playGlassShatter();
         charsRef?.notifyGlassBreak();
-        xrPulseRef.fn('both', 0.85, 100);
+        storyRef?.notifyDistraction();
+        xrPulseRef.fn('both', 0.88, 110);
       },
       onFlareAlert: (pos) => {
-        aliens.distractAt(pos, 8.0);
+        aliens.distractAt(pos, 8.5);
         charsRef?.notifyFlare();
+        storyRef?.notifyDistraction();
       },
       onModeChange: (mode) => {
         audio.setTimeMode(mode);
-        if (mode === 'frozen') charsRef?.notifyTimeEvent('freeze');
-        if (mode === 'rewinding') charsRef?.notifyTimeEvent('rewind');
+        if (mode === 'frozen') {
+          charsRef?.notifyTimeEvent('freeze');
+          storyRef?.notifyTimeFreezeTest();
+        } else if (mode === 'running' && prevTimeMode === 'frozen') {
+          charsRef?.notifyTimeEvent('resume_after_freeze');
+        } else if (mode === 'rewinding') {
+          charsRef?.notifyTimeEvent('rewind');
+        }
+        prevTimeMode = mode;
         holoPanel.updateState(gameMode, physics.getDifficulty(), mode, weather.getMode());
         syncHud();
       },
@@ -233,23 +264,80 @@ async function bootstrap(): Promise<void> {
   );
   scene.add(physics.group);
 
-  // 3 Living GLB Characters (Zhenya, Viktor, Yaroslav) with ARKit lip-sync & spatial Ukrainian audio!
-  const characters = createCharactersSystem(audioListener, physics, (speaker, text, ttl = 5.5) => {
-    showSubtitle({ speaker, text, ttl });
-  });
+  // 3 Living GLB Characters with SpeechDirector, Audio Ducking, A* NavGraph, 19 smooth poses & touch/pranks!
+  const characters = createCharactersSystem(
+    audioListener,
+    env,
+    physics,
+    textures,
+    (speaker, text, ttl = 5.5) => {
+      showSubtitle({ speaker, text, ttl });
+    },
+    (ducked) => audio.setSpeechDucking(ducked),
+  );
   charsRef = characters;
   scene.add(characters.group);
 
-  const story = createStoryDirector(ufo, aliens, env, audio, characters);
+  const story = createStoryDirector(ufo, aliens, env, audio, characters, physics, triggerLightningNow);
+  storyRef = story;
+
+  const updateStoryUi = (stage: string, objectiveText: string | null) => {
+    if (gameMode !== 'story' || !objectiveText) {
+      objectivePill.hidden = true;
+    } else {
+      objectivePill.textContent = objectiveText;
+      objectivePill.hidden = false;
+    }
+
+    if (gameMode === 'story' && stage === 'stage_5_silence') {
+      choiceOverlay.hidden = false;
+      choiceEyebrow.textContent = 'ФІНАЛЬНИЙ ВИБІР · 60 СЕКУНД ТИШІ';
+      choiceTitle.textContent = 'Що робитимеш?';
+      choiceButtons.hidden = false;
+      completeButtons.hidden = true;
+    } else if (gameMode === 'story' && stage === 'complete') {
+      choiceOverlay.hidden = false;
+      choiceEyebrow.textContent = 'ІСТОРІЯ ЗАВЕРШЕНА';
+      choiceTitle.textContent = '60 секунд тиші — пережито!';
+      choiceButtons.hidden = true;
+      completeButtons.hidden = false;
+    } else {
+      choiceOverlay.hidden = true;
+    }
+  };
+
+  choicePulseBtn.addEventListener('click', () => {
+    audio.unlock();
+    choiceOverlay.hidden = true;
+    story.onChoice('pulse');
+  });
+  choiceProtectBtn.addEventListener('click', () => {
+    audio.unlock();
+    choiceOverlay.hidden = true;
+    story.onChoice('protect');
+  });
+  replayStoryBtn.addEventListener('click', () => {
+    audio.unlock();
+    choiceOverlay.hidden = true;
+    applyGameMode('story');
+    physics.setTimeMode('running');
+  });
+  goSandboxBtn.addEventListener('click', () => {
+    audio.unlock();
+    choiceOverlay.hidden = true;
+    applyGameMode('sandbox');
+  });
 
   const applyGameMode = (next: GameMode) => {
     gameMode = next;
     modeStoryBtn.classList.toggle('is-active', next === 'story');
     modeSandboxBtn.classList.toggle('is-active', next === 'sandbox');
+    choiceOverlay.hidden = true;
     if (next === 'story') {
       story.start();
     } else {
       story.stop();
+      objectivePill.hidden = true;
       ufo.setBehavior('patrol');
       aliens.spawnSquad(-27.5);
       env.setBeaconState('ready');
@@ -625,9 +713,12 @@ async function bootstrap(): Promise<void> {
     askNpc: askAiByText,
     dismissOverlay: enterScreenMode,
     jump: triggerDesktopJump,
+    triggerStoryChoice: (c) => story.onChoice(c),
+    triggerBeacon: () => story.onBeaconPressed(),
     getState: () => ({
       mode: physics.getTimeMode(),
       gameMode,
+      storyStage: story.getStage(),
       charactersLoaded: characters.isLoaded(),
       ufoState: ufo.getState(),
       aliensVisible: aliens.isAnyVisible(),
@@ -641,8 +732,6 @@ async function bootstrap(): Promise<void> {
   let lastMs = performance.now();
   let lastHudMs = 0;
   let nextLightningTimer = 10 + Math.random() * 8;
-  let lightningFlash = 0;
-  let thunderTimer = -1;
   let sparkTimer = 1.6;
   let steamTimer = 0;
   const fwd = new THREE.Vector3();
@@ -719,8 +808,7 @@ async function bootstrap(): Promise<void> {
     if (weather.getMode() === 'storm' && tMode === 'running') {
       nextLightningTimer -= dt;
       if (nextLightningTimer <= 0) {
-        lightningFlash = 0.28;
-        thunderTimer = 1.7 + Math.random() * 0.8;
+        triggerLightningNow();
         nextLightningTimer = 13 + Math.random() * 8;
       }
       if (thunderTimer >= 0) {
@@ -731,7 +819,7 @@ async function bootstrap(): Promise<void> {
     if (lightningFlash > 0) {
       lightningFlash = Math.max(0, lightningFlash - dt);
       const pulseCurve = lightningFlash > 0.16 && lightningFlash < 0.21 ? 0.35 : 1.0;
-      lightningLight.intensity = 6.8 * (lightningFlash / 0.28) * pulseCurve;
+      lightningLight.intensity = 6.8 * (lightningFlash / 0.3) * pulseCurve;
     } else {
       lightningLight.intensity = 0;
     }
@@ -756,13 +844,20 @@ async function bootstrap(): Promise<void> {
     const scanProx = scanInfo.active ? THREE.MathUtils.clamp(1 - scanInfo.target.distanceTo(playerPos) / 14, 0, 1) : 0;
     const ufoBeam = { active: scanInfo.active, x: scanInfo.target.x, z: scanInfo.target.z, radius: 6.5 };
 
-    // Flashlight glare reaction on aliens
+    // Active gadget pranks: flashlight blind (aliens + NPCs!) & extinguisher foam cough
     if (tMode === 'running') {
       for (const p of physics.props) {
-        if (p.kind === 'flashlight' && p.gadgetActive && !p.broken) {
+        if (p.broken || !p.gadgetActive) continue;
+        if (p.kind === 'flashlight') {
           p.mesh.getWorldPosition(flOrigin);
           flDir.set(0, 1, 0).applyQuaternion(p.mesh.quaternion).normalize();
-          aliens.checkFlashlightGlare(flOrigin, flDir);
+          aliens.checkFlashlightGlare(flOrigin, flDir, () => audio.playAlienHiss());
+          characters.checkFlashlightOnFaces(flOrigin, flDir);
+        } else if (p.kind === 'extinguisher') {
+          p.mesh.getWorldPosition(flOrigin);
+          flDir.set(1, 0, 0).applyQuaternion(p.mesh.quaternion).normalize();
+          characters.notifyExtinguisherSpray(flOrigin, flDir);
+          storyRef?.notifyDistraction();
         }
       }
     }
@@ -770,7 +865,7 @@ async function bootstrap(): Promise<void> {
     chrono.update(elapsed, dt);
     const domes = chrono.getDomes();
 
-    story.update(dt, tMode, showSubtitle);
+    story.update(dt, tMode, showSubtitle, updateStoryUi);
     if (activeSub) {
       activeSub.ttl -= dt;
       if (activeSub.ttl <= 0) showSubtitle(null);
@@ -778,8 +873,13 @@ async function bootstrap(): Promise<void> {
 
     env.update(elapsed, dt, tMode, pulse);
     weather.update(dt, playerPos, tMode, domes, env.walkableZones, ufoBeam);
-    aliens.update(elapsed, dt, tMode, playerPos, domes);
+    aliens.update(elapsed, dt, tMode, playerPos, domes, env.sampleGroundHeight);
     cloth.update(elapsed, dt, tMode, scanInfo.downwashStrength, domes, env.sampleGroundHeight, ufoBeam);
+    if (tMode === 'running') {
+      for (const cc of cloth.getClothCenters()) {
+        characters.notifyClothNearHead(cc);
+      }
+    }
     fx.update(dt, tMode, domes);
     physics.update(dt, elapsed, domes, ufoBeam);
 
@@ -788,12 +888,37 @@ async function bootstrap(): Promise<void> {
       characters.notifyWaterSplash(waterEmitters[0].mouthWorldPos);
     }
     water.update(dt, waterEmitters, tMode, domes, env.sampleGroundHeight);
-    characters.update(elapsed, dt, tMode, playerPos, ufo.position, scanInfo.active);
+
+    const nearestAlien = aliens.getNearestAlienPos(playerPos);
+    characters.update(elapsed, dt, tMode, playerPos, ufo.position, scanInfo.active, nearestAlien);
 
     holoPanel.update(elapsed);
     xrRig.update(elapsed, dt, pulse, scanProx);
 
     const ht = xrRig.getHandTransforms();
+    if (xrRig.isPresenting()) {
+      characters.checkHandInteractions(
+        ht.leftPos,
+        ht.rightPos,
+        ht.leftVel,
+        ht.rightVel,
+        [ht.leftProp, ht.rightProp],
+        (evt) => {
+          const hand = evt.handIndex === 0 ? 'left' : 'right';
+          if (evt.kind === 'high_five') {
+            audio.playHighFiveSlap();
+            xrRig.pulseHand(hand, 0.82, 85);
+          } else if (evt.kind === 'push') {
+            audio.playTouchThud();
+            xrRig.pulseHand(hand, 0.65, 70);
+          } else {
+            audio.playTouchThud();
+            xrRig.pulseHand(hand, 0.42, 50);
+          }
+        },
+      );
+    }
+
     playerAvatar.update(
       dt, elapsed, camera, xrRig.playerRig, ht.moveSpeed, ht.verticalVel, ht.grounded,
       xrRig.isPresenting(), ht.leftPos, ht.leftQuat, ht.rightPos, ht.rightQuat, ht.leftFingers, ht.rightFingers,

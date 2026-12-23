@@ -110,12 +110,13 @@ export interface CollisionImpactEvent {
 }
 
 export type StoryStage =
-  | 'evidence'
-  | 'radio_static'
-  | 'ufo_approach'
-  | 'ufo_flyover'
-  | 'aliens_scan'
-  | 'activate_beacon'
+  | 'stage_1_storm'
+  | 'stage_2_shadow'
+  | 'stage_3_guests'
+  | 'stage_4_transmitter'
+  | 'stage_5_silence'
+  | 'ending_pulse'
+  | 'ending_protect'
   | 'complete';
 
 export type SandboxAction =

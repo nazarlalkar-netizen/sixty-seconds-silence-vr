@@ -28,6 +28,7 @@ function createHallImpulse(ctx: AudioContext, durationSec: number, decay: number
 export class SilenceAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private ambienceBus: GainNode | null = null;
   private organFilter: BiquadFilterNode | null = null;
   private organGain: GainNode | null = null;
   private ufoGain: GainNode | null = null;
@@ -37,6 +38,7 @@ export class SilenceAudioEngine {
 
   private unlocked = false;
   private muted = false;
+  private ducked = false;
   private currentMode: TimeMode = 'frozen';
   private weather: WeatherMode = 'storm';
   private tickAcc = 0;
@@ -64,7 +66,17 @@ export class SilenceAudioEngine {
   public setMuted(m: boolean): void {
     this.muted = m;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(m ? 0 : 0.8, this.ctx.currentTime, 0.08);
+      this.masterGain.gain.setTargetAtTime(m ? 0 : 0.85, this.ctx.currentTime, 0.08);
+    }
+  }
+
+  /** Smoothly duck background ambience (rain, thunder, UFO hum, organ) by ~62% while a character speaks. */
+  public setSpeechDucking(ducked: boolean): void {
+    this.ducked = ducked;
+    if (this.ambienceBus && this.ctx) {
+      const target = ducked ? 0.38 : 1.0;
+      const tau = ducked ? 0.14 : 0.42;
+      this.ambienceBus.gain.setTargetAtTime(target, this.ctx.currentTime, tau);
     }
   }
 
@@ -86,13 +98,19 @@ export class SilenceAudioEngine {
 
   private buildGraph(ctx: AudioContext): void {
     const master = ctx.createGain();
-    master.gain.value = this.muted ? 0 : 0.8;
+    master.gain.value = this.muted ? 0 : 0.85;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14;
     comp.ratio.value = 4;
     master.connect(comp);
     comp.connect(ctx.destination);
     this.masterGain = master;
+
+    // Unified duckable ambience bus (rain, thunder, UFO hum, organ & reverb!)
+    const ambienceBus = ctx.createGain();
+    ambienceBus.gain.value = this.ducked ? 0.38 : 1.0;
+    ambienceBus.connect(master);
+    this.ambienceBus = ambienceBus;
 
     // Shared noise buffer for rain, stopwatch, radio static & impacts
     const nLen = Math.floor(ctx.sampleRate * 2.0);
@@ -113,7 +131,7 @@ export class SilenceAudioEngine {
     rainGain.gain.value = 0.02;
     rainSrc.connect(rainFilt);
     rainFilt.connect(rainGain);
-    rainGain.connect(master);
+    rainGain.connect(ambienceBus);
     rainSrc.start();
     this.rainGain = rainGain;
 
@@ -123,7 +141,7 @@ export class SilenceAudioEngine {
     const revG = ctx.createGain();
     revG.gain.value = 0.34;
     reverb.connect(revG);
-    revG.connect(master);
+    revG.connect(ambienceBus);
 
     // Hans Zimmer–inspired dark D minor organ/brass stack
     const organFilt = ctx.createBiquadFilter();
@@ -134,7 +152,7 @@ export class SilenceAudioEngine {
     organGain.gain.value = 0.09;
     organFilt.connect(createSoftClipper(ctx));
     organFilt.connect(organGain);
-    organGain.connect(master);
+    organGain.connect(ambienceBus);
     organGain.connect(reverb);
 
     for (const [freq, det, type, g] of [
@@ -168,7 +186,7 @@ export class SilenceAudioEngine {
     ufoGain.gain.value = 0.12;
     ufoOsc.connect(ufoFilt);
     ufoFilt.connect(ufoGain);
-    ufoGain.connect(master);
+    ufoGain.connect(ambienceBus);
     ufoOsc.start();
     this.ufoOscLow = ufoOsc;
     this.ufoGain = ufoGain;
@@ -347,8 +365,54 @@ export class SilenceAudioEngine {
     g.gain.exponentialRampToValueAtTime(0.0001, now + 2.8);
     src.connect(filt);
     filt.connect(g);
+    g.connect(this.ambienceBus ?? this.masterGain);
+    src.start(now, Math.random() * 0.2, 1.8);
+  }
+
+  public playHighFiveSlap(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    // Crisp high-mid clap transient
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1650, now);
+    bp.Q.value = 1.4;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.45, now + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+    src.connect(bp);
+    bp.connect(g);
     g.connect(this.masterGain);
-    src.start(now, Math.random() * 0.2, 2.0);
+    src.start(now, Math.random() * 0.3, 0.1);
+    this.playSweep(320, 120, 0.06);
+  }
+
+  public playTouchThud(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain) return;
+    this.playSweep(180, 72, 0.08);
+  }
+
+  public playAlienHiss(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2400, now);
+    bp.frequency.exponentialRampToValueAtTime(920, now + 0.45);
+    bp.Q.value = 4.2;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now, Math.random() * 0.25, 0.55);
   }
 
   public playSparkCrackle(): void {

@@ -52,6 +52,10 @@ export interface XrRigHandle {
     leftQuat: THREE.Quaternion | null;
     rightPos: THREE.Vector3 | null;
     rightQuat: THREE.Quaternion | null;
+    leftVel: THREE.Vector3 | null;
+    rightVel: THREE.Vector3 | null;
+    leftProp: PhysicsProp | null;
+    rightProp: PhysicsProp | null;
     leftFingers: FingerInputs;
     rightFingers: FingerInputs;
     moveSpeed: number;
@@ -597,6 +601,10 @@ export function createXrRig(
         leftQuat: l.inputSource ? l.worldQuat : null,
         rightPos: r.inputSource ? r.worldPos : null,
         rightQuat: r.inputSource ? r.worldQuat : null,
+        leftVel: l.inputSource ? computeThrowVel(l.samples) : null,
+        rightVel: r.inputSource ? computeThrowVel(r.samples) : null,
+        leftProp: l.grabbedProp,
+        rightProp: r.grabbedProp,
         leftFingers: l.fingers,
         rightFingers: r.fingers,
         moveSpeed,

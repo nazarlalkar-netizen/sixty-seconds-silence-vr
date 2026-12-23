@@ -29,6 +29,7 @@ export interface ClothSystemHandle {
   group: THREE.Group;
   spawnCloth: (id: string, kind: 'tarp' | 'rag' | 'flag', origin: THREE.Vector3) => void;
   clearDynamic: () => void;
+  getClothCenters: () => THREE.Vector3[];
   tryGrabNode: (handPos: THREE.Vector3, handId: string, maxDist?: number) => boolean;
   moveGrabbed: (handId: string, targetPos: THREE.Vector3) => void;
   releaseGrabbed: (handId: string, throwVel: THREE.Vector3) => void;
@@ -325,5 +326,8 @@ export function createClothSystem(textures: ProceduralTextures): ClothSystemHand
     }
   };
 
-  return { group, spawnCloth, clearDynamic, tryGrabNode, moveGrabbed, releaseGrabbed, update, dispose };
+  const getClothCenters = (): THREE.Vector3[] =>
+    clothes.filter((c) => c.id !== 'antenna_flag').map((c) => c.center);
+
+  return { group, spawnCloth, clearDynamic, getClothCenters, tryGrabNode, moveGrabbed, releaseGrabbed, update, dispose };
 }
