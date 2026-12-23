@@ -6,32 +6,39 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no"
     />
-    <meta name="theme-color" content="#070b14" />
+    <meta name="theme-color" content="#080b10" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta
       name="description"
-      content="WebXR-игра для Meta Quest 3 «60 секунд тишины»: остановленное время на крыше мегаполиса под колоссальным НЛО."
+      content="WebXR-игра для Meta Quest 3 «60 секунд тишины»: ночной ливень, реалистичное НЛО, пришельцы, вода, ткань, мягкие тела, хроно-граната и сюжетная глава Первый контакт."
     />
-    <title>60 секунд тишины — WebXR</title>
+    <title>60 секунд тишины — Первый контакт (WebXR)</title>
   </head>
   <body>
     <canvas
       id="scene-canvas"
-      aria-label="Интерактивная 3D-сцена: крыша небоскрёба, застывшие во времени объекты и огромный корабль в небе"
+      aria-label="Интерактивная 3D-сцена «60 секунд тишины»: крыша в ночной ливень, техническая будка, мостик на вертолётную площадку и парящий объект в небе"
     ></canvas>
 
-    <!-- Accessible live announcements -->
     <div id="sr-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
 
-    <!-- Minimal cinematic entry overlay -->
+    <!-- Cinematic mode selector entry overlay -->
     <div id="entry-overlay" role="dialog" aria-labelledby="game-title" aria-describedby="game-subtitle">
       <div class="entry-card">
-        <p class="eyebrow">META QUEST 3 · WEBXR VERTICAL SLICE</p>
+        <p class="eyebrow">META QUEST 3 · WEBXR</p>
         <h1 id="game-title">60 секунд тишины</h1>
         <p id="game-subtitle">
-          Время замерло за миг до катастрофы. Меняй траектории застывших обломков, запускай секундомер
-          и почувствуй пульсацию корабля в небе.
+          Ночной ливень. Застывшие обломки. Неизвестный объект над городом. Выбери режим и надень шлем — либо проверь сцену прямо на экране.
         </p>
+
+        <div class="mode-toggle-row" role="radiogroup" aria-label="Режим игры">
+          <button id="mode-story-btn" type="button" class="mode-pill is-active" data-mode="story">
+            Сюжет: Первый контакт
+          </button>
+          <button id="mode-sandbox-btn" type="button" class="mode-pill" data-mode="sandbox">
+            Песочница
+          </button>
+        </div>
 
         <div class="entry-actions">
           <button id="enter-vr-btn" type="button" class="btn btn-primary">
@@ -45,7 +52,7 @@
           </button>
 
           <button id="start-screen-btn" type="button" class="btn btn-secondary">
-            Смотреть на экране
+            Играть на экране
           </button>
         </div>
 
@@ -53,11 +60,12 @@
       </div>
     </div>
 
-    <!-- Compact screen-mode HUD (hidden during WebXR session) -->
+    <!-- Compact screen-mode HUD -->
     <header id="top-hud" class="hud-layer" hidden>
       <div class="hud-brand">
         <span class="hud-title">60 секунд тишины</span>
         <span id="hud-mode-badge" class="hud-badge" data-mode="frozen">ПАУЗА</span>
+        <span id="hud-game-mode" class="hud-subbadge">СЮЖЕТ</span>
       </div>
       <div class="hud-top-actions">
         <button id="audio-toggle-btn" type="button" class="hud-icon-btn" aria-pressed="true" aria-label="Отключить звук">
@@ -71,37 +79,41 @@
             <path d="M22 9l-6 6M16 9l6 6" />
           </svg>
         </button>
-        <button id="hud-vr-btn" type="button" class="hud-btn hud-btn-accent" aria-label="Войти в режим виртуальной реальности">
-          ENTER VR
-        </button>
+        <button id="hud-vr-btn" type="button" class="hud-btn hud-btn-accent">ENTER VR</button>
       </div>
     </header>
 
+    <!-- Story Radio Subtitles -->
+    <div id="subtitle-bar" class="subtitle-bar" hidden aria-live="polite">
+      <span id="subtitle-speaker" class="subtitle-speaker"></span>
+      <span id="subtitle-text" class="subtitle-text"></span>
+    </div>
+
     <footer id="bottom-hud" class="hud-layer" hidden>
       <div class="watch-dock" aria-label="Управление временем">
-        <div class="watch-readout" aria-live="off">
-          <span class="watch-label">ОСТАЛОСЬ</span>
+        <div class="watch-readout">
+          <span class="watch-label">ТАЙМЕР</span>
           <span id="watch-time" class="watch-digits">60.0</span>
         </div>
 
         <div class="watch-controls">
-          <button id="time-toggle-btn" type="button" class="hud-btn hud-btn-play">
-            ПУСК
+          <button id="time-toggle-btn" type="button" class="hud-btn hud-btn-play">ПУСК</button>
+          <button id="rewind-btn" type="button" class="hud-btn">ОТМОТКА</button>
+          <button id="spot-mode-btn" type="button" class="hud-btn" aria-label="Переключить режим точечного луча">
+            ЛУЧ: ЗАМ.
           </button>
-          <button id="rewind-btn" type="button" class="hud-btn">
-            ПЕРЕМОТКА
-          </button>
+          <button id="weather-btn" type="button" class="hud-btn">ЛИВЕНЬ</button>
         </div>
       </div>
 
-      <p id="screen-hint" class="screen-hint">
-        Потяни предмет, чтобы сместить или бросить · <kbd>Пробел</kbd> — Пуск/Пауза · <kbd>R</kbd> — Перемотка
+      <p class="screen-hint">
+        <kbd>WASD</kbd> Ходьба · <kbd>Пробел</kbd> Пуск/Пауза · <kbd>R</kbd> Отмотка · <kbd>Q</kbd>/<kbd>E</kbd>/<kbd>Z</kbd> Луч времени · <kbd>F</kbd> Фонарик · Потяни предмет мышью
       </p>
     </footer>
 
     <div id="loading-overlay" class="loading-overlay" aria-live="polite">
       <div class="loading-spinner" aria-hidden="true"></div>
-      <p id="loading-text">Инициализация физики и сцены…</p>
+      <p>Инициализация физики, дождя и сцены…</p>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

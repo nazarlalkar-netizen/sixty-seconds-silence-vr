@@ -1,16 +1,17 @@
 import * as THREE from 'three';
 import type { ProceduralTextures } from './textures';
-import type { TimeMode } from './types';
-
-export interface StaticBoxColliderDef {
-  center: [number, number, number];
-  halfExtents: [number, number, number];
-}
+import type { StaticBoxColliderDef, TimeMode, WalkableZone } from './types';
 
 export interface EnvironmentHandle {
   group: THREE.Group;
   staticColliders: StaticBoxColliderDef[];
+  walkableZones: WalkableZone[];
+  beaconButtonMeshes: THREE.Mesh[];
+  beaconWorldPos: THREE.Vector3;
+  setBeaconState: (state: 'idle' | 'ready' | 'active') => void;
   envMap: THREE.Texture;
+  sampleGroundHeight: (x: number, z: number) => number;
+  isPositionBlocked: (x: number, z: number, radius: number) => boolean;
   update: (elapsed: number, simDelta: number, timeMode: TimeMode, ufoPulse: number) => void;
   dispose: () => void;
 }
@@ -26,10 +27,9 @@ function seededRandom(seed: number): () => number {
 function createSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: number }; uPulse: { value: number } } } {
   const uniforms = {
     uTime: { value: 0 },
-    uPulse: { value: 0.4 },
+    uPulse: { value: 0.25 },
   };
-
-  const geo = new THREE.SphereGeometry(420, 32, 20);
+  const geo = new THREE.SphereGeometry(480, 32, 20);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -38,9 +38,9 @@ function createSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: number
     vertexShader: /* glsl */ `
       varying vec3 vWorldDir;
       void main() {
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
-        vWorldDir = normalize(worldPos.xyz);
-        gl_Position = projectionMatrix * viewMatrix * worldPos;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldDir = normalize(wp.xyz);
+        gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: /* glsl */ `
@@ -51,53 +51,45 @@ function createSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: number
       float hash(vec2 p) {
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
       }
-
       float noise(vec2 p) {
         vec2 i = floor(p);
         vec2 f = fract(p);
         f = f * f * (3.0 - 2.0 * f);
-        float a = hash(i);
-        float b = hash(i + vec2(1.0, 0.0));
-        float c = hash(i + vec2(0.0, 1.0));
-        float d = hash(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
       }
 
       void main() {
         vec3 d = normalize(vWorldDir);
-        float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
-        float horizon = smoothstep(0.45, 0.56, h);
         float up = clamp(d.y, 0.0, 1.0);
+        // Grounded cinematic overcast twilight sky (desaturated slate & sodium city bounce)
+        vec3 nadirCol = vec3(0.025, 0.03, 0.042);
+        vec3 horizonCol = vec3(0.088, 0.095, 0.118);
+        vec3 zenithCol = vec3(0.015, 0.022, 0.036);
 
-        vec3 nadirCol = vec3(0.03, 0.05, 0.09);
-        vec3 horizonCol = vec3(0.11, 0.14, 0.22);
-        vec3 zenithCol = vec3(0.015, 0.025, 0.055);
+        vec3 col = mix(nadirCol, horizonCol, smoothstep(-0.18, 0.05, d.y));
+        col = mix(col, zenithCol, pow(up, 0.62));
 
-        vec3 col = mix(nadirCol, horizonCol, smoothstep(0.32, 0.52, h));
-        col = mix(col, zenithCol, pow(up, 0.65) * horizon);
+        // Faint warm sodium-vapor smog near skyline horizon
+        float smog = exp(-abs(d.y - 0.02) * 16.0);
+        col += vec3(0.09, 0.062, 0.042) * smog;
 
-        // Faint warm dusk band behind city opposite zenith
-        float duskBand = exp(-abs(d.y - 0.04) * 14.0);
-        float duskAzimuth = smoothstep(-0.6, 0.7, -d.z);
-        col += vec3(0.18, 0.095, 0.065) * duskBand * (0.35 + 0.65 * duskAzimuth);
+        // Heavy brooding night cloud layer
+        vec2 uv = d.xz / (abs(d.y) + 0.34);
+        float c1 = noise(uv * 1.9 + vec2(uTime * 0.008, uTime * 0.003));
+        float c2 = noise(uv * 4.2 - vec2(uTime * 0.013, 0.0));
+        float cloud = smoothstep(0.35, 0.88, c1 * 0.65 + c2 * 0.35);
+        col += vec3(0.042, 0.052, 0.068) * cloud * smoothstep(0.0, 0.25, d.y) * (1.0 + uPulse * 0.25);
 
-        // Backlit cloud wisps around UFO direction
-        vec3 ufoDir = normalize(vec3(0.0, 0.52, -0.85));
-        float ufoGlow = pow(max(dot(d, ufoDir), 0.0), 3.6);
-        vec2 uv = d.xz / (abs(d.y) + 0.35);
-        float cloud = noise(uv * 2.1 + vec2(uTime * 0.008, -uTime * 0.005)) * 0.65
-                    + noise(uv * 4.5 - vec2(uTime * 0.012, 0.0)) * 0.35;
-        float cloudMask = smoothstep(0.38, 0.85, cloud) * smoothstep(0.02, 0.22, d.y);
-        col += vec3(0.08, 0.36, 0.58) * ufoGlow * (0.28 + 0.35 * uPulse);
-        col += vec3(0.07, 0.16, 0.26) * cloudMask * (0.4 + ufoGlow * 1.4);
-
-        // Crisp subtle starfield high above horizon
-        if (d.y > 0.06) {
-          vec2 starUv = floor(vec2(atan(d.z, d.x), asin(clamp(d.y, -1.0, 1.0))) * 190.0);
+        // Faint scattered stars only in thin cloud gaps
+        if (d.y > 0.12) {
+          vec2 starUv = floor(vec2(atan(d.z, d.x), asin(clamp(d.y, -1.0, 1.0))) * 210.0);
           float star = hash(starUv);
-          float twinkle = 0.65 + 0.35 * sin(uTime * 1.8 + star * 62.0);
-          float starMask = smoothstep(0.9965, 0.9997, star) * smoothstep(0.08, 0.32, d.y) * (1.0 - cloudMask * 0.8);
-          col += vec3(0.75, 0.86, 1.0) * starMask * twinkle * 0.85;
+          float mask = smoothstep(0.9975, 0.9998, star) * (1.0 - cloud * 0.92) * smoothstep(0.12, 0.38, d.y);
+          col += vec3(0.75, 0.82, 0.92) * mask * 0.7;
         }
 
         gl_FragColor = vec4(col, 1.0);
@@ -106,61 +98,46 @@ function createSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: number
   });
 
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'sky_dome';
+  mesh.name = 'realistic_sky_dome';
   return { mesh, uniforms };
 }
 
 function buildProceduralEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
-
   const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color('#09101d');
+  envScene.background = new THREE.Color('#0c1118');
 
-  // Overhead cool UFO cyan softbox
-  const ufoPanel = new THREE.Mesh(
-    new THREE.CircleGeometry(14, 24),
-    new THREE.MeshBasicMaterial({ color: '#47b8eb', side: THREE.DoubleSide }),
+  const moonSoftbox = new THREE.Mesh(
+    new THREE.CircleGeometry(10, 20),
+    new THREE.MeshBasicMaterial({ color: '#9ab4cf', side: THREE.DoubleSide }),
   );
-  ufoPanel.position.set(0, 12, -16);
-  ufoPanel.lookAt(0, 0, 0);
-  envScene.add(ufoPanel);
+  moonSoftbox.position.set(-14, 18, 12);
+  moonSoftbox.lookAt(0, 0, 0);
+  envScene.add(moonSoftbox);
 
-  // Subtle moonlight zenith highlight
-  const skyBand = new THREE.Mesh(
-    new THREE.SphereGeometry(28, 16, 12),
-    new THREE.MeshBasicMaterial({ color: '#1b2c4a', side: THREE.BackSide }),
+  const cityBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(24, 24, 3.2, 24, 1, true),
+    new THREE.MeshBasicMaterial({ color: '#453629', side: THREE.BackSide }),
   );
-  envScene.add(skyBand);
+  cityBand.position.y = -0.6;
+  envScene.add(cityBand);
 
-  // Warm urban horizon reflection strip
-  const horizonGlow = new THREE.Mesh(
-    new THREE.CylinderGeometry(24, 24, 4, 24, 1, true),
-    new THREE.MeshBasicMaterial({ color: '#4c3525', side: THREE.BackSide }),
+  const sodiumAccent = new THREE.Mesh(
+    new THREE.PlaneGeometry(5, 3),
+    new THREE.MeshBasicMaterial({ color: '#ffb56c', side: THREE.DoubleSide }),
   );
-  horizonGlow.position.y = -1;
-  envScene.add(horizonGlow);
+  sodiumAccent.position.set(12, 2.5, 10);
+  sodiumAccent.lookAt(0, 0, 0);
+  envScene.add(sodiumAccent);
 
-  // Bright warm bulkhead accent reflection
-  const warmAccent = new THREE.Mesh(
-    new THREE.PlaneGeometry(6, 4),
-    new THREE.MeshBasicMaterial({ color: '#ffae54', side: THREE.DoubleSide }),
-  );
-  warmAccent.position.set(10, 3, 9);
-  warmAccent.lookAt(0, 0, 0);
-  envScene.add(warmAccent);
-
-  const rt = pmrem.fromScene(envScene, 0.04);
+  const rt = pmrem.fromScene(envScene, 0.045);
   pmrem.dispose();
-  ufoPanel.geometry.dispose();
-  (ufoPanel.material as THREE.Material).dispose();
-  skyBand.geometry.dispose();
-  (skyBand.material as THREE.Material).dispose();
-  horizonGlow.geometry.dispose();
-  (horizonGlow.material as THREE.Material).dispose();
-  warmAccent.geometry.dispose();
-  (warmAccent.material as THREE.Material).dispose();
-
+  envScene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry.dispose();
+      (obj.material as THREE.Material).dispose();
+    }
+  });
   return rt.texture;
 }
 
@@ -169,312 +146,458 @@ export function createEnvironment(
   textures: ProceduralTextures,
 ): EnvironmentHandle {
   const group = new THREE.Group();
-  group.name = 'environment_root';
+  group.name = 'expanded_rooftop_complex';
+
   const staticColliders: StaticBoxColliderDef[] = [];
+  const blockingBoxes2D: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
 
   const envMap = buildProceduralEnvMap(renderer);
-
-  // Sky dome
   const sky = createSkyDome();
   group.add(sky.mesh);
 
-  // Shared materials
-  const deckMat = new THREE.MeshStandardMaterial({
-    map: textures.deck.map,
-    roughnessMap: textures.deck.roughnessMap,
-    bumpMap: textures.deck.bumpMap,
-    bumpScale: 0.04,
-    roughness: 0.92,
-    metalness: 0.14,
+  // Walkable floor definitions (used for VR thumbstick/teleport & rain shelter!)
+  const walkableZones: WalkableZone[] = [
+    { id: 'main_roof', minX: -8.1, maxX: 8.1, minZ: -8.1, maxZ: 8.1, floorY: 0 },
+    { id: 'shack_interior', minX: 2.35, maxX: 7.35, minZ: 2.0, maxZ: 7.1, floorY: 0, roofY: 2.75 },
+    { id: 'bridge', minX: -1.45, maxX: 1.45, minZ: -18.7, maxZ: -7.9, floorY: 0 },
+    { id: 'helipad_roof', minX: -10.1, maxX: 10.1, minZ: -36.1, maxZ: -18.7, floorY: 0 },
+    { id: 'lower_terrace', minX: -15.4, maxX: -8.6, minZ: -4.9, maxZ: 5.9, floorY: -1.5 },
+  ];
+
+  // Shared realistic PBR materials with clearcoat rain sheen & normal maps!
+  const wetDeckMat = new THREE.MeshPhysicalMaterial({
+    map: textures.asphaltWet.map,
+    normalMap: textures.asphaltWet.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: textures.asphaltWet.roughnessMap,
+    roughness: 0.9,
+    metalness: 0.08,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.22,
   });
 
-  const parapetMat = new THREE.MeshStandardMaterial({
-    map: textures.parapet.map,
-    roughnessMap: textures.parapet.roughnessMap,
-    bumpMap: textures.parapet.bumpMap,
-    bumpScale: 0.035,
-    roughness: 0.95,
+  const concreteMat = new THREE.MeshStandardMaterial({
+    map: textures.concreteWall.map,
+    normalMap: textures.concreteWall.normalMap,
+    roughnessMap: textures.concreteWall.roughnessMap,
+    roughness: 0.92,
     metalness: 0.05,
   });
 
+  const brickMat = new THREE.MeshStandardMaterial({
+    map: textures.brick.map,
+    normalMap: textures.brick.normalMap,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughnessMap: textures.brick.roughnessMap,
+    roughness: 0.95,
+    metalness: 0.02,
+  });
+
+  const rustedSteelMat = new THREE.MeshStandardMaterial({
+    map: textures.rustedMetal.map,
+    normalMap: textures.rustedMetal.normalMap,
+    roughnessMap: textures.rustedMetal.roughnessMap,
+    roughness: 0.62,
+    metalness: 0.82,
+  });
+
   const darkSteelMat = new THREE.MeshStandardMaterial({
-    color: '#202731',
-    roughness: 0.52,
-    metalness: 0.78,
+    color: '#1b2026',
+    roughness: 0.45,
+    metalness: 0.86,
   });
 
-  const brushedSteelMat = new THREE.MeshStandardMaterial({
-    color: '#4e5968',
-    roughness: 0.36,
-    metalness: 0.85,
-  });
-
-  // Main rooftop slab (top surface strictly at y = 0)
-  const deckMesh = new THREE.Mesh(new THREE.BoxGeometry(16, 1.2, 16), deckMat);
-  deckMesh.position.set(0, -0.6, 0);
-  deckMesh.receiveShadow = true;
-  deckMesh.name = 'rooftop_deck';
-  group.add(deckMesh);
-  staticColliders.push({ center: [0, -0.6, 0], halfExtents: [8, 0.6, 8] });
-
-  // Lower building core shaft extending downward into fog
   const shaftMat = new THREE.MeshStandardMaterial({
     map: textures.cityFacade.map,
     emissive: new THREE.Color('#ffffff'),
     emissiveMap: textures.cityFacade.emissiveMap,
-    emissiveIntensity: 0.38,
-    roughness: 0.7,
-    metalness: 0.25,
+    emissiveIntensity: 0.35,
+    roughness: 0.8,
+    metalness: 0.2,
   });
-  const towerBody = new THREE.Mesh(new THREE.BoxGeometry(16.6, 95, 16.6), shaftMat);
-  towerBody.position.set(0, -48.7, 0);
-  group.add(towerBody);
 
-  // Rooftop perimeter parapets (front -Z lowered & opened slightly for dramatic vista)
-  const addParapet = (x: number, y: number, z: number, sx: number, sy: number, sz: number) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), parapetMat);
-    mesh.position.set(x, y, z);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-
-    // Metal coping cap
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.08, 0.06, sz + 0.08), darkSteelMat);
-    cap.position.set(x, y + sy / 2 + 0.03, z);
-    cap.receiveShadow = true;
-    group.add(cap);
-
-    staticColliders.push({
-      center: [x, y, z],
-      halfExtents: [sx / 2, sy / 2, sz / 2],
-    });
+  const addSolidBox = (
+    x: number,
+    y: number,
+    z: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    mat: THREE.Material,
+    blockWalk = true,
+    castShadow = true,
+  ): THREE.Mesh => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+    m.position.set(x, y, z);
+    m.castShadow = castShadow;
+    m.receiveShadow = true;
+    group.add(m);
+    staticColliders.push({ center: [x, y, z], halfExtents: [sx / 2, sy / 2, sz / 2] });
+    if (blockWalk) {
+      blockingBoxes2D.push({ minX: x - sx / 2, maxX: x + sx / 2, minZ: z - sz / 2, maxZ: z + sz / 2 });
+    }
+    return m;
   };
 
-  // Back, left, right full parapets
-  addParapet(0, 0.52, 7.8, 16, 1.04, 0.42);
-  addParapet(-7.8, 0.52, 0, 0.42, 1.04, 15.2);
-  addParapet(7.8, 0.52, 0, 0.42, 1.04, 15.2);
-  // Front split parapets with central low deck lip + safety rail so city + UFO dominate
-  addParapet(-5.2, 0.45, -7.8, 5.6, 0.9, 0.42);
-  addParapet(5.2, 0.45, -7.8, 5.6, 0.9, 0.42);
-  addParapet(0, 0.16, -7.8, 4.9, 0.32, 0.42);
+  // --- 1. MAIN ROOFTOP (17m x 17m, y = 0) ---
+  addSolidBox(0, -0.6, 0, 17, 1.2, 17, wetDeckMat, false, false);
+  const mainTower = new THREE.Mesh(new THREE.BoxGeometry(17.4, 92, 17.4), shaftMat);
+  mainTower.position.set(0, -47.2, 0);
+  group.add(mainTower);
 
-  // Steel safety rail over center front opening
-  const railBarTop = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 5.1, 8), brushedSteelMat);
-  railBarTop.rotation.z = Math.PI / 2;
-  railBarTop.position.set(0, 1.02, -7.8);
-  group.add(railBarTop);
-  const railBarMid = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 5.1, 8), brushedSteelMat);
-  railBarMid.rotation.z = Math.PI / 2;
-  railBarMid.position.set(0, 0.68, -7.8);
-  group.add(railBarMid);
-  for (const px of [-2.3, -0.75, 0.75, 2.3]) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.74, 8), darkSteelMat);
-    post.position.set(px, 0.67, -7.8);
-    group.add(post);
-  }
+  // Perimeter parapets leaving bridge gap (-1.75..1.75 on -Z) and stair gap (-1.2..1.8 on -X)
+  addSolidBox(0, 0.52, 8.3, 17, 1.04, 0.42, concreteMat, true);
+  addSolidBox(8.3, 0.52, 0, 0.42, 1.04, 16.2, concreteMat, true);
+  addSolidBox(-5.1, 0.52, -8.3, 6.8, 1.04, 0.42, concreteMat, true);
+  addSolidBox(5.1, 0.52, -8.3, 6.8, 1.04, 0.42, concreteMat, true);
+  // West parapet split for stairs to lower terrace
+  addSolidBox(-8.3, 0.52, -4.7, 0.42, 1.04, 7.2, concreteMat, true);
+  addSolidBox(-8.3, 0.52, 5.1, 0.42, 1.04, 6.4, concreteMat, true);
 
-  // Amber deck corner beacons (warm contrast anchors)
-  const amberMat = new THREE.MeshBasicMaterial({ color: '#f5aa42' });
-  const beaconPositions: [number, number, number][] = [
-    [-7.3, 0.08, -7.3],
-    [7.3, 0.08, -7.3],
-    [-7.3, 0.08, 7.3],
-    [7.3, 0.08, 7.3],
-  ];
-  for (const [bx, by, bz] of beaconPositions) {
-    const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.34, 8), darkSteelMat);
-    bollard.position.set(bx, by + 0.09, bz);
-    group.add(bollard);
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.084, 0.084, 0.06, 8), amberMat);
-    ring.position.set(bx, by + 0.21, bz);
-    group.add(ring);
-  }
+  // --- 2. ENTERABLE TECHNICAL SHACK (rain shelter + desk + animated static monitors!) ---
+  const shackFloor = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.06, 5.6), concreteMat);
+  shackFloor.position.set(4.9, 0.02, 4.6);
+  shackFloor.receiveShadow = true;
+  group.add(shackFloor);
 
-  // HVAC Unit (front-right deck corner)
-  const hvacGroup = new THREE.Group();
-  hvacGroup.position.set(4.9, 0, -4.6);
-  const hvacBody = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.35, 1.9), brushedSteelMat);
-  hvacBody.position.y = 0.675;
-  hvacBody.castShadow = true;
-  hvacBody.receiveShadow = true;
-  hvacGroup.add(hvacBody);
-  staticColliders.push({ center: [4.9, 0.675, -4.6], halfExtents: [1.3, 0.675, 0.95] });
+  // Brick walls (open doorway along X=2.2, Z∈[3.1..4.9])
+  addSolidBox(4.9, 1.38, 7.4, 5.6, 2.76, 0.34, brickMat, true); // back
+  addSolidBox(7.6, 1.38, 4.6, 0.34, 2.76, 5.8, brickMat, true); // east
+  addSolidBox(4.9, 1.38, 1.8, 5.6, 2.76, 0.34, brickMat, true); // north/front
+  // West wall split for doorway
+  addSolidBox(2.2, 1.38, 2.45, 0.34, 2.76, 1.3, brickMat, true);
+  addSolidBox(2.2, 1.38, 6.15, 0.34, 2.76, 2.5, brickMat, true);
+  // Door lintel above opening (walkable underneath!)
+  addSolidBox(2.2, 2.48, 4.0, 0.34, 0.56, 1.9, concreteMat, false);
+  // Metal roof slab blocking rain
+  addSolidBox(4.9, 2.86, 4.6, 6.0, 0.24, 6.2, darkSteelMat, false);
 
-  const hvacRim = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.68, 0.14, 16), darkSteelMat);
-  hvacRim.position.set(-0.55, 1.42, 0);
-  hvacGroup.add(hvacRim);
+  // Interior desk & animated CCTV static monitor
+  addSolidBox(6.1, 0.42, 5.1, 1.1, 0.84, 2.2, darkSteelMat, true);
 
+  // Procedural animated static/radar canvas screen mounted on desk wall
+  const staticCanvas = document.createElement('canvas');
+  staticCanvas.width = 160;
+  staticCanvas.height = 100;
+  const staticCtx = staticCanvas.getContext('2d')!;
+  const staticTex = new THREE.CanvasTexture(staticCanvas);
+  staticTex.colorSpace = THREE.SRGBColorSpace;
+  const wallScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.15, 0.68),
+    new THREE.MeshBasicMaterial({ map: staticTex }),
+  );
+  wallScreen.position.set(7.38, 1.56, 4.55);
+  wallScreen.rotation.y = -Math.PI / 2;
+  group.add(wallScreen);
+
+  // Warm emergency tungsten lamp inside the shack
+  const shackBulb = new THREE.Mesh(
+    new THREE.BoxGeometry(0.45, 0.08, 0.14),
+    new THREE.MeshBasicMaterial({ color: '#ffcb80' }),
+  );
+  shackBulb.position.set(4.9, 2.68, 4.6);
+  group.add(shackBulb);
+  const shackLight = new THREE.PointLight('#ffaa55', 10.5, 11.5, 1.6);
+  shackLight.position.set(4.9, 2.45, 4.6);
+  group.add(shackLight);
+
+  // Exterior doorway safety lamp
+  const doorLamp = new THREE.Mesh(
+    new THREE.BoxGeometry(0.12, 0.1, 0.38),
+    new THREE.MeshBasicMaterial({ color: '#ffb86b' }),
+  );
+  doorLamp.position.set(1.98, 2.32, 4.0);
+  group.add(doorLamp);
+  const doorGlow = new THREE.PointLight('#ffaa55', 6.5, 8.5, 1.8);
+  doorGlow.position.set(1.55, 2.15, 4.0);
+  group.add(doorGlow);
+
+  // --- 3. HVAC UNIT & ANTENNA MAST ---
+  addSolidBox(4.8, 0.68, -4.6, 2.6, 1.36, 1.9, rustedSteelMat, true);
   const fanGroup = new THREE.Group();
-  fanGroup.position.set(-0.55, 1.41, 0);
-  const bladeGeo = new THREE.BoxGeometry(1.06, 0.025, 0.14);
+  fanGroup.position.set(4.2, 1.42, -4.6);
+  const bladeGeo = new THREE.BoxGeometry(1.12, 0.025, 0.14);
   for (let i = 0; i < 3; i++) {
-    const blade = new THREE.Mesh(bladeGeo, darkSteelMat);
-    blade.rotation.y = (i * Math.PI) / 3;
-    fanGroup.add(blade);
+    const b = new THREE.Mesh(bladeGeo, darkSteelMat);
+    b.rotation.y = (i * Math.PI) / 3;
+    fanGroup.add(b);
   }
-  const fanHub = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 10), darkSteelMat);
-  fanGroup.add(fanHub);
-  hvacGroup.add(fanGroup);
+  group.add(fanGroup);
 
-  // Side exhaust duct
-  const duct = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.55, 0.55), brushedSteelMat);
-  duct.position.set(1.6, 0.45, 0.2);
-  duct.castShadow = true;
-  hvacGroup.add(duct);
-  group.add(hvacGroup);
+  // Tall steel antenna mast on west-front corner (holds Verlet wind flag!)
+  addSolidBox(-6.8, 0.22, -5.8, 1.0, 0.44, 1.0, darkSteelMat, true);
+  const mastPole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.11, 8.2, 8), darkSteelMat);
+  mastPole.position.set(-6.8, 4.5, -5.8);
+  mastPole.castShadow = true;
+  group.add(mastPole);
+  const mastBeacon = new THREE.Mesh(
+    new THREE.SphereGeometry(0.12, 8, 8),
+    new THREE.MeshBasicMaterial({ color: '#e63a2e' }),
+  );
+  mastBeacon.position.set(-6.8, 8.72, -5.8);
+  group.add(mastBeacon);
 
-  // Access stairwell bulkhead (back-right)
-  const bulkheadGroup = new THREE.Group();
-  bulkheadGroup.position.set(4.9, 0, 4.7);
-  const bhMesh = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.55, 3.0), parapetMat);
-  bhMesh.position.y = 1.275;
-  bhMesh.castShadow = true;
-  bhMesh.receiveShadow = true;
-  bulkheadGroup.add(bhMesh);
-  staticColliders.push({ center: [4.9, 1.275, 4.7], halfExtents: [1.7, 1.275, 1.5] });
+  // --- 4. METAL CATWALK BRIDGE TO NEIGHBORING ROOFTOP ---
+  addSolidBox(0, -0.15, -13.5, 3.4, 0.3, 10.6, rustedSteelMat, false, false);
+  // Handrails along both sides
+  for (const sx of [-1.62, 1.62]) {
+    addSolidBox(sx, 0.56, -13.5, 0.08, 1.02, 10.4, darkSteelMat, true, false);
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.06, 10.6), rustedSteelMat);
+    topBar.position.set(sx, 1.08, -13.5);
+    group.add(topBar);
+  }
 
-  const door = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.05, 0.12), darkSteelMat);
-  door.position.set(-0.4, 1.03, -1.52);
-  bulkheadGroup.add(door);
+  // --- 5. NEIGHBORING ROOFTOP & HELIPAD (x∈[-10.5..10.5], z∈[-18.5..-36.5]) ---
+  const helipadDeckMat = new THREE.MeshPhysicalMaterial({
+    map: textures.helipad.map,
+    normalMap: textures.helipad.normalMap,
+    roughnessMap: textures.helipad.roughnessMap,
+    roughness: 0.88,
+    metalness: 0.06,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.2,
+  });
+  addSolidBox(0, -0.6, -27.5, 21, 1.2, 18, helipadDeckMat, false, false);
+  const heliTower = new THREE.Mesh(new THREE.BoxGeometry(21.4, 92, 18.4), shaftMat);
+  heliTower.position.set(0, -47.2, -27.5);
+  group.add(heliTower);
 
-  const warmLampMat = new THREE.MeshBasicMaterial({ color: '#ffcf86' });
-  const lampFixture = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.12), warmLampMat);
-  lampFixture.position.set(-0.4, 2.26, -1.55);
-  bulkheadGroup.add(lampFixture);
-  const warmLight = new THREE.PointLight('#ffac52', 8.5, 9.5, 1.8);
-  warmLight.position.set(-0.4, 2.15, -1.95);
-  bulkheadGroup.add(warmLight);
-  group.add(bulkheadGroup);
+  // Neighboring parapets
+  addSolidBox(0, 0.45, -36.3, 21, 0.9, 0.42, concreteMat, true);
+  addSolidBox(-10.3, 0.45, -27.5, 0.42, 0.9, 17.6, concreteMat, true);
+  addSolidBox(10.3, 0.45, -27.5, 0.42, 0.9, 17.6, concreteMat, true);
+  addSolidBox(-6.1, 0.45, -18.7, 8.8, 0.9, 0.42, concreteMat, true);
+  addSolidBox(6.1, 0.45, -18.7, 8.8, 0.9, 0.42, concreteMat, true);
 
-  // Antenna / comm mast (far left edge so it never bisects the colossal UFO!)
-  const mastGroup = new THREE.Group();
-  mastGroup.position.set(-6.9, 0, -2.2);
-  const mastBase = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.42, 1.05), darkSteelMat);
-  mastBase.position.y = 0.21;
-  mastBase.castShadow = true;
-  mastBase.receiveShadow = true;
-  mastGroup.add(mastBase);
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.12, 8.8, 8), darkSteelMat);
-  pole.position.y = 4.6;
-  pole.castShadow = true;
-  mastGroup.add(pole);
-  const crossArm = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.07, 0.07), brushedSteelMat);
-  crossArm.position.y = 6.5;
-  mastGroup.add(crossArm);
-  const redBeaconMat = new THREE.MeshBasicMaterial({ color: '#ff3b30' });
-  const redBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), redBeaconMat);
-  redBeacon.position.y = 9.1;
-  mastGroup.add(redBeacon);
-  group.add(mastGroup);
+  // Helipad perimeter amber approach bulbs
+  const amberDotMat = new THREE.MeshBasicMaterial({ color: '#e8a24a' });
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const bulb = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.09, 8), amberDotMat);
+    bulb.position.set(Math.cos(a) * 7.8, 0.05, -27.5 + Math.sin(a) * 7.8);
+    group.add(bulb);
+  }
 
-  // Subtle floor cables leading toward the front vista
-  const cableCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-4.2, 0.03, 2.5),
-    new THREE.Vector3(-3.0, 0.03, 0.5),
-    new THREE.Vector3(-1.9, 0.03, -1.6),
-    new THREE.Vector3(-1.75, 0.03, -2.1),
-  ]);
-  const cableMesh = new THREE.Mesh(new THREE.TubeGeometry(cableCurve, 18, 0.025, 6, false), darkSteelMat);
-  group.add(cableMesh);
+  // Signal Transmitter Console (Story objective on neighboring rooftop!)
+  const beaconGroup = new THREE.Group();
+  beaconGroup.position.set(-5.2, 0, -29.8);
+  beaconGroup.rotation.y = 0.52;
+  const bBase = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.05, 0.72), darkSteelMat);
+  bBase.position.y = 0.525;
+  bBase.castShadow = true;
+  beaconGroup.add(bBase);
+  const bDish = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.14, 0.35, 16), rustedSteelMat);
+  bDish.position.set(0, 1.65, -0.15);
+  bDish.rotation.x = -0.7;
+  beaconGroup.add(bDish);
+  const beaconLedMat = new THREE.MeshBasicMaterial({ color: '#d89b44' });
+  const beaconBtn = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.14), beaconLedMat);
+  beaconBtn.position.set(0, 1.02, 0.36);
+  beaconBtn.name = 'story_transmitter_button';
+  beaconGroup.add(beaconBtn);
+  const beaconGlow = new THREE.PointLight('#d89b44', 3.5, 6.5, 1.6);
+  beaconGlow.position.set(0, 1.4, 0.7);
+  beaconGroup.add(beaconGlow);
+  group.add(beaconGroup);
+  staticColliders.push({ center: [-5.2, 0.55, -29.8], halfExtents: [0.6, 0.55, 0.45] });
+  const beaconWorldPos = new THREE.Vector3(-5.2, 1.02, -29.4);
 
-  // Surrounding Megacity Skyline (single InstancedMesh = 1 draw call!)
-  const rng = seededRandom(9001);
-  const buildingCount = 110;
+  // --- 6. LOWER TERRACE & STAIRS (West Side, y = -1.5) ---
+  addSolidBox(-12.2, -2.1, 0.5, 7.2, 1.2, 11.4, wetDeckMat, false, false);
+  const terraceTower = new THREE.Mesh(new THREE.BoxGeometry(7.6, 90, 11.8), shaftMat);
+  terraceTower.position.set(-12.2, -47.7, 0.5);
+  group.add(terraceTower);
+
+  // Stair treads stepping from x=-8.5 (y=0) to x=-10.3 (y=-1.5)
+  for (let s = 0; s < 6; s++) {
+    const sx = -8.65 - s * 0.3;
+    const sy = -0.12 - s * 0.25;
+    const tread = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.26, 2.8), concreteMat);
+    tread.position.set(sx, sy, 0.3);
+    tread.receiveShadow = true;
+    group.add(tread);
+  }
+  addSolidBox(-15.6, -1.0, 0.5, 0.38, 1.0, 11.4, concreteMat, true);
+
+  // --- 7. LIVING NIGHT MEGACITY SKYLINE ---
+  const rng = seededRandom(9012);
+  const bCount = 135;
   const bGeo = new THREE.BoxGeometry(1, 1, 1);
   const bMat = new THREE.MeshStandardMaterial({
     map: textures.cityFacade.map,
     emissive: new THREE.Color('#ffffff'),
     emissiveMap: textures.cityFacade.emissiveMap,
-    emissiveIntensity: 0.55,
-    roughness: 0.78,
-    metalness: 0.22,
+    emissiveIntensity: 0.48,
+    roughness: 0.8,
+    metalness: 0.18,
   });
-  const roofMat = new THREE.MeshStandardMaterial({
-    color: '#0e141f',
-    roughness: 0.92,
-    metalness: 0.1,
-  });
-  const skyline = new THREE.InstancedMesh(
-    bGeo,
-    [bMat, bMat, roofMat, roofMat, bMat, bMat],
-    buildingCount,
-  );
-  skyline.name = 'city_skyline';
-
+  const roofMat = new THREE.MeshStandardMaterial({ color: '#0c1016', roughness: 0.92, metalness: 0.08 });
+  const skyline = new THREE.InstancedMesh(bGeo, [bMat, bMat, roofMat, roofMat, bMat, bMat], bCount);
   const dummy = new THREE.Object3D();
   const spireBeacons: { mesh: THREE.Mesh; phase: number }[] = [];
-  const spireMat = new THREE.MeshBasicMaterial({ color: '#ff3b30' });
   const spireGeo = new THREE.SphereGeometry(0.75, 6, 6);
+  const spireMat = new THREE.MeshBasicMaterial({ color: '#e63b30' });
 
-  for (let i = 0; i < buildingCount; i++) {
-    const angle = (i / buildingCount) * Math.PI * 2 + (rng() - 0.5) * 0.14;
-    const dist = 56 + Math.pow(rng(), 0.75) * 210;
-    // Keep wide visual corridor right under UFO beam slightly lower so beam pierces cleanly
+  for (let i = 0; i < bCount; i++) {
+    const angle = (i / bCount) * Math.PI * 2 + (rng() - 0.5) * 0.16;
+    const dist = 66 + Math.pow(rng(), 0.72) * 215;
     const x = Math.cos(angle) * dist;
-    const z = Math.sin(angle) * dist;
-    const isBeamCorridor = Math.abs(x) < 42 && z < -45 && z > -165;
-
-    const w = 10 + rng() * 20;
-    const d = 10 + rng() * 20;
-    const maxH = isBeamCorridor ? 75 : 130;
-    const h = 42 + rng() * maxH;
-    const topY = -5 + (rng() - 0.42) * (isBeamCorridor ? 24 : 52);
-
+    const z = Math.sin(angle) * dist - 14;
+    const w = 11 + rng() * 22;
+    const d = 11 + rng() * 22;
+    const h = 48 + rng() * 145;
+    const topY = -4 + (rng() - 0.46) * 58;
     dummy.position.set(x, topY - h / 2, z);
     dummy.scale.set(w, h, d);
     dummy.rotation.y = (rng() - 0.5) * 0.25;
     dummy.updateMatrix();
     skyline.setMatrixAt(i, dummy.matrix);
 
-    // Select a dozen tall buildings to have subtle red aviation warning lights
-    if (i % 7 === 0 && topY > -8) {
-      const beacon = new THREE.Mesh(spireGeo, spireMat);
-      beacon.position.set(x, topY + 1.2, z);
-      group.add(beacon);
-      spireBeacons.push({ mesh: beacon, phase: rng() * Math.PI * 2 });
+    if (i % 8 === 0 && topY > -6) {
+      const sp = new THREE.Mesh(spireGeo, spireMat);
+      sp.position.set(x, topY + 1.1, z);
+      group.add(sp);
+      spireBeacons.push({ mesh: sp, phase: rng() * Math.PI * 2 });
     }
   }
   skyline.instanceMatrix.needsUpdate = true;
   group.add(skyline);
 
-  // Subtle ambient ground haze plane far below rooftops
-  const mistMat = new THREE.MeshBasicMaterial({
-    color: '#0e1c30',
-    transparent: true,
-    opacity: 0.55,
-    depthWrite: false,
-  });
-  const mistPlane = new THREE.Mesh(new THREE.CircleGeometry(360, 24), mistMat);
-  mistPlane.rotation.x = -Math.PI / 2;
-  mistPlane.position.y = -48;
-  group.add(mistPlane);
+  // Moving distant aerial traffic / helicopter lights gliding through the night skyline!
+  const flyCount = 24;
+  const flyGeo = new THREE.SphereGeometry(0.42, 6, 6);
+  const flyMat = new THREE.MeshBasicMaterial({ color: '#f5d2a4' });
+  const flyMesh = new THREE.InstancedMesh(flyGeo, flyMat, flyCount);
+  const flyData = Array.from({ length: flyCount }, () => ({
+    radius: 75 + rng() * 130,
+    height: -8 + rng() * 44,
+    angle: rng() * Math.PI * 2,
+    speed: (0.04 + rng() * 0.08) * (rng() > 0.5 ? 1 : -1),
+  }));
+  group.add(flyMesh);
+
+  // Low city mist plane
+  const mist = new THREE.Mesh(
+    new THREE.CircleGeometry(420, 24),
+    new THREE.MeshBasicMaterial({ color: '#0e141f', transparent: true, opacity: 0.65, depthWrite: false }),
+  );
+  mist.rotation.x = -Math.PI / 2;
+  mist.position.y = -48;
+  group.add(mist);
+
+  let staticDrawTimer = 0;
+  let beaconState: 'idle' | 'ready' | 'active' = 'idle';
+
+  const setBeaconState = (state: 'idle' | 'ready' | 'active') => {
+    beaconState = state;
+    if (state === 'active') {
+      beaconLedMat.color.set('#5fe39a');
+      beaconGlow.color.set('#5fe39a');
+      beaconGlow.intensity = 9.0;
+    } else if (state === 'ready') {
+      beaconLedMat.color.set('#e8a24a');
+      beaconGlow.color.set('#e8a24a');
+      beaconGlow.intensity = 7.5;
+    } else {
+      beaconLedMat.color.set('#5f6d7d');
+      beaconGlow.color.set('#5f6d7d');
+      beaconGlow.intensity = 2.0;
+    }
+  };
+
+  const sampleGroundHeight = (x: number, z: number): number => {
+    // Stair slope between main roof (-8.5) and lower terrace (-10.3)
+    if (x < -8.3 && x > -10.3 && z >= -1.2 && z <= 1.8) {
+      const t = Math.max(0, Math.min(1, (-8.3 - x) / 2.0));
+      return -1.5 * t;
+    }
+    if (x <= -10.0 && z >= -5.2 && z <= 6.2) {
+      return -1.5;
+    }
+    return 0;
+  };
+
+  const isPositionBlocked = (x: number, z: number, radius: number): boolean => {
+    for (const b of blockingBoxes2D) {
+      if (x + radius > b.minX && x - radius < b.maxX && z + radius > b.minZ && z - radius < b.maxZ) {
+        return true;
+      }
+    }
+    // Check inside any valid floor zone (with small stair bridge band)
+    const onStairs = x >= -10.4 && x <= -8.0 && z >= -1.2 && z <= 1.8;
+    if (onStairs) return false;
+    for (const zone of walkableZones) {
+      if (x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ) {
+        return false;
+      }
+    }
+    return true;
+  };
 
   const update = (elapsed: number, simDelta: number, timeMode: TimeMode, ufoPulse: number) => {
     sky.uniforms.uTime.value = elapsed;
     sky.uniforms.uPulse.value = ufoPulse;
 
-    // HVAC fan only spins when time is moving (freezes eerily when paused!)
     if (timeMode === 'running') {
-      fanGroup.rotation.y += simDelta * 7.2;
+      fanGroup.rotation.y += simDelta * 6.5;
     } else if (timeMode === 'rewinding') {
-      fanGroup.rotation.y -= simDelta * 11.0;
+      fanGroup.rotation.y -= simDelta * 10;
     }
 
-    // Blink red beacons cleanly (also slowed/stilled when frozen? Slight pulse keeps scene alive!)
-    const beaconRate = timeMode === 'running' ? 3.2 : 0.7;
-    const blink = Math.sin(elapsed * beaconRate) > 0.25;
-    redBeacon.visible = blink;
-    for (const sb of spireBeacons) {
-      sb.mesh.visible = Math.sin(elapsed * 1.9 + sb.phase) > 0.15;
+    mastBeacon.visible = Math.sin(elapsed * 2.5) > 0.25;
+    for (const sp of spireBeacons) {
+      sp.mesh.visible = Math.sin(elapsed * 1.8 + sp.phase) > 0.2;
     }
 
-    // Slight warm lamp flicker when running
-    warmLight.intensity = 8.2 + Math.sin(elapsed * 17.0) * 0.18 + ufoPulse * 0.6;
+    if (beaconState === 'ready') {
+      beaconGlow.intensity = 5.5 + Math.sin(elapsed * 6.0) * 3.0;
+    }
+
+    // Update distant flying traffic lights (freeze cleanly when time pauses!)
+    const moveStep = timeMode === 'running' ? simDelta : timeMode === 'rewinding' ? -simDelta * 1.8 : 0;
+    for (let i = 0; i < flyCount; i++) {
+      const f = flyData[i];
+      f.angle += f.speed * moveStep;
+      dummy.position.set(Math.cos(f.angle) * f.radius, f.height, Math.sin(f.angle) * f.radius - 14);
+      dummy.scale.setScalar(1);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      flyMesh.setMatrixAt(i, dummy.matrix);
+    }
+    flyMesh.instanceMatrix.needsUpdate = true;
+
+    // Periodic glitchy CCTV radar screen inside shack (lightweight 10fps canvas update!)
+    staticDrawTimer += Math.abs(simDelta);
+    if (staticDrawTimer > 0.1) {
+      staticDrawTimer = 0;
+      staticCtx.fillStyle = '#091014';
+      staticCtx.fillRect(0, 0, 160, 100);
+      staticCtx.strokeStyle = 'rgba(130, 175, 195, 0.28)';
+      staticCtx.beginPath();
+      staticCtx.arc(80, 50, 32, 0, Math.PI * 2);
+      staticCtx.stroke();
+      const sweep = (elapsed * (timeMode === 'running' ? 2.4 : 0.08)) % (Math.PI * 2);
+      staticCtx.strokeStyle = 'rgba(165, 220, 235, 0.8)';
+      staticCtx.beginPath();
+      staticCtx.moveTo(80, 50);
+      staticCtx.lineTo(80 + Math.cos(sweep) * 32, 50 + Math.sin(sweep) * 32);
+      staticCtx.stroke();
+      // Static noise bars
+      for (let i = 0; i < 24; i++) {
+        const y = Math.random() * 100;
+        staticCtx.fillStyle = `rgba(210, 225, 235, ${0.06 + Math.random() * 0.16})`;
+        staticCtx.fillRect(0, y, 160, 1.5);
+      }
+      staticCtx.fillStyle = '#e8a24a';
+      staticCtx.font = 'bold 10px monospace';
+      staticCtx.fillText(ufoPulse > 0.45 ? 'АНOМАЛИЯ!' : 'СИГНАЛ', 8, 14);
+      staticTex.needsUpdate = true;
+    }
   };
 
   const dispose = () => {
     envMap.dispose();
+    staticTex.dispose();
     group.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
         obj.geometry.dispose();
@@ -484,5 +607,17 @@ export function createEnvironment(
     });
   };
 
-  return { group, staticColliders, envMap, update, dispose };
+  return {
+    group,
+    staticColliders,
+    walkableZones,
+    beaconButtonMeshes: [beaconBtn],
+    beaconWorldPos,
+    setBeaconState,
+    envMap,
+    sampleGroundHeight,
+    isPositionBlocked,
+    update,
+    dispose,
+  };
 }

@@ -1,29 +1,42 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { createAliensSystem } from './aliens';
 import { SilenceAudioEngine } from './audio';
+import { createChronoDomeSystem } from './chrono';
+import { createClothSystem } from './cloth';
 import { createEnvironment } from './environment';
-import { createHoloDifficultyPanel, type HoloButtonAction } from './holopanel';
+import { createFxSystem } from './fx';
+import { createHoloPanel, type HoloAction } from './holopanel';
 import { createPhysicsWorld, type PhysicsProp } from './physics';
+import { createStoryDirector } from './story';
 import { createProceduralTextures } from './textures';
-import type { DifficultyId, TimeMode } from './types';
-import { createColossalUfo } from './ufo';
+import type { DifficultyId, GameMode, RadioSubtitle, TimeMode } from './types';
+import { createRealisticUfo } from './ufo';
+import { createWaterStreamSystem } from './water';
+import { createWeatherSystem } from './weather';
 import { createWristwatch } from './wristwatch';
 import { createXrRig } from './xr';
 import './style.css';
 
 interface DebugApi {
   setCamera: (pos: [number, number, number], target: [number, number, number]) => void;
-  setTimeMode: (mode: TimeMode) => void;
-  setDifficulty: (id: DifficultyId) => void;
+  setTimeMode: (m: TimeMode) => void;
+  setDifficulty: (d: DifficultyId) => void;
+  setGameMode: (g: GameMode) => void;
+  triggerAction: (a: HoloAction) => void;
   dismissOverlay: () => void;
+  spawnChronoAt: (pos: [number, number, number]) => void;
   getState: () => {
     mode: TimeMode;
+    gameMode: GameMode;
+    storyStage: string;
+    ufoState: string;
+    aliensVisible: boolean;
+    weather: string;
     remaining: number;
-    difficulty: DifficultyId;
     propCount: number;
-    ufoPulse: number;
+    domeCount: number;
   };
-  inspectPropPositions: () => { id: string; pos: [number, number, number] }[];
 }
 
 declare global {
@@ -36,6 +49,8 @@ async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('scene-canvas') as HTMLCanvasElement;
   const loadingOverlay = document.getElementById('loading-overlay') as HTMLDivElement;
   const entryOverlay = document.getElementById('entry-overlay') as HTMLDivElement;
+  const modeStoryBtn = document.getElementById('mode-story-btn') as HTMLButtonElement;
+  const modeSandboxBtn = document.getElementById('mode-sandbox-btn') as HTMLButtonElement;
   const enterVrBtn = document.getElementById('enter-vr-btn') as HTMLButtonElement;
   const hudVrBtn = document.getElementById('hud-vr-btn') as HTMLButtonElement;
   const startScreenBtn = document.getElementById('start-screen-btn') as HTMLButtonElement;
@@ -43,61 +58,68 @@ async function bootstrap(): Promise<void> {
   const topHud = document.getElementById('top-hud') as HTMLElement;
   const bottomHud = document.getElementById('bottom-hud') as HTMLElement;
   const hudModeBadge = document.getElementById('hud-mode-badge') as HTMLSpanElement;
+  const hudGameMode = document.getElementById('hud-game-mode') as HTMLSpanElement;
   const watchTimeEl = document.getElementById('watch-time') as HTMLSpanElement;
   const timeToggleBtn = document.getElementById('time-toggle-btn') as HTMLButtonElement;
   const rewindBtn = document.getElementById('rewind-btn') as HTMLButtonElement;
+  const spotModeBtn = document.getElementById('spot-mode-btn') as HTMLButtonElement;
+  const weatherBtn = document.getElementById('weather-btn') as HTMLButtonElement;
   const audioToggleBtn = document.getElementById('audio-toggle-btn') as HTMLButtonElement;
   const audioIconOn = document.getElementById('audio-icon-on') as unknown as SVGElement;
   const audioIconOff = document.getElementById('audio-icon-off') as unknown as SVGElement;
-  const announcer = document.getElementById('sr-announcer') as HTMLDivElement;
+  const subtitleBar = document.getElementById('subtitle-bar') as HTMLDivElement;
+  const subtitleSpeaker = document.getElementById('subtitle-speaker') as HTMLSpanElement;
+  const subtitleText = document.getElementById('subtitle-text') as HTMLSpanElement;
 
-  const announce = (msg: string) => {
-    announcer.textContent = '';
-    requestAnimationFrame(() => {
-      announcer.textContent = msg;
-    });
+  let gameMode: GameMode = 'story';
+  let activeSub: RadioSubtitle | null = null;
+
+  const showSubtitle = (sub: RadioSubtitle | null) => {
+    activeSub = sub;
+    if (sub) {
+      subtitleSpeaker.textContent = sub.speaker;
+      subtitleText.textContent = sub.text;
+      subtitleBar.hidden = false;
+    } else {
+      subtitleBar.hidden = true;
+    }
   };
 
-  // WebGLRenderer tuned for Meta Quest 3 (72–90 FPS stability)
-  const renderer = new THREE.WebGLRenderer({
-    canvas,
-    antialias: true,
-    powerPreference: 'high-performance',
-  });
+  // Cinematic WebGLRenderer tuned for Meta Quest 3 (72-90 FPS)
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+  renderer.toneMappingExposure = 1.08;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.xr.enabled = true;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#070c17');
-  scene.fog = new THREE.FogExp2('#0b1322', 0.0068);
+  scene.background = new THREE.Color('#090d14');
+  scene.fog = new THREE.FogExp2('#0e131b', 0.0085);
 
-  // Desktop/mobile camera framed to showcase foreground props, holo panel, skyline & colossal UFO
-  const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 560);
-  camera.position.set(0.35, 1.78, 3.0);
+  const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 600);
+  camera.position.set(0.5, 1.76, 3.35);
 
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   controls.dampingFactor = 0.06;
-  controls.target.set(-0.2, 2.45, -5.6);
-  controls.minDistance = 1.1;
-  controls.maxDistance = 14.0;
-  controls.maxPolarAngle = Math.PI * 0.56;
+  controls.target.set(-0.2, 2.0, -5.8);
+  controls.minDistance = 0.9;
+  controls.maxDistance = 16;
+  controls.maxPolarAngle = Math.PI * 0.58;
   controls.update();
 
-  // Single shadow-casting directional light + twilight hemisphere + subtle UFO core glow light
-  const keyLight = new THREE.DirectionalLight('#b4e0ff', 2.85);
-  keyLight.position.set(-10, 26, 12);
+  // Realistic overcast moonlight key + warm urban hemisphere bounce
+  const keyLight = new THREE.DirectionalLight('#b9cde0', 2.15);
+  keyLight.position.set(-14, 28, 12);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(1024, 1024);
   keyLight.shadow.camera.near = 6;
-  keyLight.shadow.camera.far = 85;
-  const sc = 11.5;
+  keyLight.shadow.camera.far = 90;
+  const sc = 15;
   keyLight.shadow.camera.left = -sc;
   keyLight.shadow.camera.right = sc;
   keyLight.shadow.camera.top = sc;
@@ -105,382 +127,497 @@ async function bootstrap(): Promise<void> {
   keyLight.shadow.bias = -0.0007;
   scene.add(keyLight);
 
-  const hemiLight = new THREE.HemisphereLight('#5c82b5', '#2c2529', 1.18);
+  const hemiLight = new THREE.HemisphereLight('#566d85', '#2a221c', 1.12);
   scene.add(hemiLight);
 
-  const beamBounceLight = new THREE.PointLight('#52d4ff', 18, 28, 1.35);
-  beamBounceLight.position.set(0, 5.2, -5.5);
-  scene.add(beamBounceLight);
-
-  // Procedural PBR textures (zero external URLs!)
   const textures = createProceduralTextures(renderer);
+  const env = createEnvironment(renderer, textures);
+  scene.environment = env.envMap;
+  scene.add(env.group);
 
-  // Rooftop, sky dome, procedural PMREM environment reflections & megacity skyline
-  const environment = createEnvironment(renderer, textures);
-  scene.environment = environment.envMap;
-  scene.add(environment.group);
-
-  // Colossal alien mothership
-  const ufo = createColossalUfo(textures);
+  const ufo = createRealisticUfo(textures);
   scene.add(ufo.group);
 
-  // Web Audio API "Hans Zimmer" procedural engine
+  const aliens = createAliensSystem();
+  scene.add(aliens.group);
+
+  const weather = createWeatherSystem();
+  scene.add(weather.group);
+
+  const water = createWaterStreamSystem();
+  scene.add(water.group);
+
+  const cloth = createClothSystem(textures);
+  scene.add(cloth.group);
+
+  const fx = createFxSystem(textures);
+  scene.add(fx.group);
+
+  const chrono = createChronoDomeSystem();
+  scene.add(chrono.group);
+
   const audio = new SilenceAudioEngine();
-
-  // Wristwatch (mounted on left Quest 3 controller in VR)
   const watch = createWristwatch();
-
-  // Holographic difficulty selection panel on rooftop pedestal
-  const holoPanel = createHoloDifficultyPanel();
+  const holoPanel = createHoloPanel();
   scene.add(holoPanel.group);
 
-  // Sync helper references (filled right after physics init)
-  let syncHudFn: () => void = () => undefined;
+  const story = createStoryDirector(ufo, aliens, env, audio);
 
-  const xrRigRef: { pulse: (h: 'left' | 'right' | 'both', i: number, d: number) => void } = {
-    pulse: () => undefined,
+  let syncHud: () => void = () => undefined;
+  const xrPulseRef: { fn: (h: 'left' | 'right' | 'both', i: number, d: number) => void } = {
+    fn: () => undefined,
   };
 
-  // Rapier3D physics world
-  const physics = await createPhysicsWorld(environment.staticColliders, textures, {
-    onImpact: (evt) => {
-      const kind = evt.kindA !== 'static' ? evt.kindA : evt.kindB;
-      if (kind !== 'static') {
-        audio.playImpact(kind, evt.speed);
-      }
-      const strength = Math.min(0.85, evt.speed / 8.5);
-      xrRigRef.pulse('both', strength, 45);
+  const physics = await createPhysicsWorld(
+    env.staticColliders,
+    textures,
+    fx,
+    (pos) => {
+      chrono.spawnDome(pos, 3.5, 16);
+      audio.playChronoOpen();
+      xrPulseRef.fn('both', 0.65, 110);
     },
-    onModeChange: (mode) => {
-      audio.setTimeMode(mode);
-      holoPanel.updateState(physics.getDifficulty(), mode);
-      syncHudFn();
-      const label = mode === 'running' ? 'Время запущено' : mode === 'rewinding' ? 'Перемотка сцены' : 'Время заморожено';
-      announce(label);
+    {
+      onImpact: (evt) => {
+        const k = evt.kindA !== 'static' ? evt.kindA : evt.kindB;
+        if (k !== 'static') audio.playImpact(k, evt.speed);
+        xrPulseRef.fn('both', Math.min(0.8, evt.speed / 10), 40);
+      },
+      onShatter: () => {
+        audio.playGlassShatter();
+        xrPulseRef.fn('both', 0.85, 100);
+      },
+      onFlareAlert: (pos) => {
+        aliens.distractAt(pos, 8.0);
+        showSubtitle({ speaker: 'СИГНАЛ', text: 'Яркая шашка отвлекла пришельцев!', ttl: 3.5 });
+      },
+      onModeChange: (mode) => {
+        audio.setTimeMode(mode);
+        holoPanel.updateState(gameMode, physics.getDifficulty(), mode, weather.getMode());
+        syncHud();
+      },
+      onDifficultyChange: (d) => {
+        holoPanel.updateState(gameMode, d, physics.getTimeMode(), weather.getMode());
+        syncHud();
+      },
     },
-    onDifficultyChange: (id) => {
-      holoPanel.updateState(id, physics.getTimeMode());
-      syncHudFn();
-      announce(`Сложность изменена`);
-    },
-  });
+  );
   scene.add(physics.group);
 
-  const handleHoloAction = (action: HoloButtonAction) => {
-    audio.unlock();
-    if (action === 'toggle_time') {
-      physics.toggleRunPause();
-      audio.playUiClick(true);
-    } else if (action === 'rewind') {
-      physics.startRewind();
-      audio.playUiClick(true);
+  const applyGameMode = (next: GameMode) => {
+    gameMode = next;
+    modeStoryBtn.classList.toggle('is-active', next === 'story');
+    modeSandboxBtn.classList.toggle('is-active', next === 'sandbox');
+    if (next === 'story') {
+      story.start();
     } else {
-      physics.setDifficulty(action);
-      audio.playUiClick(false);
+      story.stop();
+      ufo.setBehavior('patrol');
+      aliens.spawnSquad(-27.5);
+      env.setBeaconState('ready');
+    }
+    holoPanel.updateState(gameMode, physics.getDifficulty(), physics.getTimeMode(), weather.getMode());
+    syncHud();
+  };
+
+  const handleHoloAction = (action: HoloAction) => {
+    audio.unlock();
+    audio.playUiClick(true);
+    const spawnBase = new THREE.Vector3(-0.4 + (Math.random() - 0.5) * 1.4, 1.5, -2.0);
+    switch (action) {
+      case 'mode_story':
+        applyGameMode('story');
+        break;
+      case 'mode_sandbox':
+        applyGameMode('sandbox');
+        break;
+      case 'story':
+      case 'realism':
+      case 'hardcore':
+        physics.setDifficulty(action);
+        break;
+      case 'toggle_time':
+        physics.toggleRunPause();
+        break;
+      case 'rewind':
+        physics.startRewind();
+        break;
+      case 'spawn_water':
+        physics.spawnDynamicProp('water_bottle', spawnBase);
+        break;
+      case 'spawn_cloth':
+        cloth.spawnCloth(`spawned_rag_${Date.now()}`, 'rag', spawnBase);
+        break;
+      case 'spawn_soft':
+        physics.spawnDynamicProp('gel_ball', spawnBase);
+        break;
+      case 'spawn_glass':
+        physics.spawnDynamicProp('glass_bottle', spawnBase);
+        break;
+      case 'spawn_extinguisher':
+        physics.spawnDynamicProp('extinguisher', spawnBase);
+        break;
+      case 'spawn_flashlight':
+        physics.spawnDynamicProp('flashlight', spawnBase);
+        break;
+      case 'spawn_flare':
+        physics.spawnDynamicProp('flare', spawnBase);
+        break;
+      case 'spawn_chrono':
+        physics.spawnDynamicProp('chrono_grenade', spawnBase);
+        break;
+      case 'clear_spawned':
+        physics.clearSpawnedProps();
+        cloth.clearDynamic();
+        water.clear();
+        fx.clear();
+        chrono.clear();
+        break;
+      case 'event_flyover':
+        ufo.setBehavior('flyover');
+        break;
+      case 'event_aliens':
+        aliens.spawnSquad(-27.5);
+        break;
+      case 'event_scan':
+        ufo.setBehavior('scan');
+        break;
+      case 'toggle_weather': {
+        const w = weather.toggleMode();
+        audio.setWeather(w);
+        weatherBtn.textContent = w === 'storm' ? 'ЛИВЕНЬ' : 'ШТИЛЬ';
+        holoPanel.updateState(gameMode, physics.getDifficulty(), physics.getTimeMode(), w);
+        break;
+      }
     }
   };
 
-  // WebXR rig (controllers, Time Aura, haptics, wrist watch mount)
-  const xrRig = createXrRig(renderer, physics, holoPanel, watch, {
+  const xrRig = createXrRig(renderer, camera, env, physics, cloth, holoPanel, watch, {
     onHoloAction: handleHoloAction,
-    onThawEnter: () => audio.playThawShimmer(),
-    onGrab: () => audio.playUiClick(false),
-    onRelease: () => audio.playUiClick(true),
+    onBeaconPressed: () => story.onBeaconPressed(),
+    onThaw: () => audio.playThawShimmer(),
+    onSpotCast: () => audio.playUiClick(true),
     onSessionChange: (presenting) => {
-      if (presenting) {
-        entryOverlay.hidden = true;
-        topHud.hidden = true;
-        bottomHud.hidden = true;
-      } else {
-        topHud.hidden = false;
-        bottomHud.hidden = false;
-      }
+      entryOverlay.hidden = presenting;
+      topHud.hidden = presenting;
+      bottomHud.hidden = presenting;
     },
     onError: (msg) => {
       xrStatus.textContent = msg;
-      announce(msg);
     },
   });
-  xrRigRef.pulse = xrRig.pulseHand;
-  scene.add(xrRig.group);
+  xrPulseRef.fn = xrRig.pulseHand;
+  scene.add(xrRig.playerRig);
 
-  // Sync HUD DOM mirror
-  syncHudFn = () => {
-    const mode = physics.getTimeMode();
-    const rem = physics.getRemainingTime();
-    watchTimeEl.textContent = rem.toFixed(1);
-    watchTimeEl.dataset.mode = mode;
-    watchTimeEl.dataset.urgent = String(mode === 'running' && rem < 10);
-
-    hudModeBadge.dataset.mode = mode;
-    hudModeBadge.textContent = mode === 'running' ? 'ХОД ВРЕМЕНИ' : mode === 'rewinding' ? 'ОТМОТКА' : 'ПАУЗА';
-
-    timeToggleBtn.dataset.running = String(mode === 'running');
-    timeToggleBtn.textContent = mode === 'running' ? 'ЗАМОРОЗИТЬ' : rem <= 0.05 ? 'СНАЧАЛА' : 'ПУСК';
+  // Sync HUD
+  const spotLabelMap = { freeze: 'ЛУЧ: ЗАМ.', accelerate: 'ЛУЧ: УСКОР.', rewind: 'ЛУЧ: ОТМ.' };
+  syncHud = () => {
+    const m = physics.getTimeMode();
+    watchTimeEl.textContent = physics.getRemainingTime().toFixed(1);
+    watchTimeEl.dataset.mode = m;
+    hudModeBadge.dataset.mode = m;
+    hudModeBadge.textContent = m === 'running' ? 'ХОД' : m === 'rewinding' ? 'ОТМОТКА' : 'ПАУЗА';
+    hudGameMode.textContent = gameMode === 'story' ? 'СЮЖЕТ' : 'ПЕСОЧНИЦА';
+    timeToggleBtn.dataset.running = String(m === 'running');
+    timeToggleBtn.textContent = m === 'running' ? 'ЗАМОРОЗИТЬ' : 'ПУСК';
+    spotModeBtn.textContent = spotLabelMap[xrRig.getSpotMode()];
   };
-  syncHudFn();
 
-  // Check WebXR capability subtly on launch
-  if (navigator.xr) {
-    navigator.xr
-      .isSessionSupported('immersive-vr')
-      .then((ok) => {
-        if (!ok) {
-          xrStatus.textContent = 'Гарнитура не подключена — доступна проверка с экрана или телефона.';
-        }
-      })
-      .catch(() => {
-        xrStatus.textContent = 'Доступна проверка с экрана (мышь или тач).';
-      });
-  } else {
-    xrStatus.textContent = 'Открой на Meta Quest 3 для VR или проверь сцену прямо на экране.';
-  }
+  applyGameMode('story');
+  ufo.setBehavior('patrol'); // Visible silhouette ominously drifting behind clouds on entry shot!
+
+  // Entry mode toggle listeners
+  modeStoryBtn.addEventListener('click', () => applyGameMode('story'));
+  modeSandboxBtn.addEventListener('click', () => applyGameMode('sandbox'));
 
   const enterScreenMode = () => {
     audio.unlock();
     entryOverlay.hidden = true;
     topHud.hidden = false;
     bottomHud.hidden = false;
-    announce('Режим просмотра на экране активирован');
   };
-
-  const triggerEnterVr = async () => {
+  const triggerVr = async () => {
     audio.unlock();
-    const started = await xrRig.startSession();
-    if (!started) {
-      // Smoothly let desktop/phone users keep playing instead of blocking them
-      enterScreenMode();
-    }
+    const ok = await xrRig.startSession();
+    if (!ok) enterScreenMode();
   };
 
-  enterVrBtn.addEventListener('click', () => void triggerEnterVr());
-  hudVrBtn.addEventListener('click', () => void triggerEnterVr());
+  enterVrBtn.addEventListener('click', () => void triggerVr());
+  hudVrBtn.addEventListener('click', () => void triggerVr());
   startScreenBtn.addEventListener('click', enterScreenMode);
-
   timeToggleBtn.addEventListener('click', () => {
     audio.unlock();
     physics.toggleRunPause();
-    audio.playUiClick(true);
   });
-
   rewindBtn.addEventListener('click', () => {
     audio.unlock();
     physics.startRewind();
-    audio.playUiClick(true);
   });
-
+  spotModeBtn.addEventListener('click', () => {
+    audio.unlock();
+    xrRig.cycleSpotMode();
+    syncHud();
+  });
+  weatherBtn.addEventListener('click', () => handleHoloAction('toggle_weather'));
   audioToggleBtn.addEventListener('click', () => {
     audio.unlock();
-    const nextMuted = !audio.isMuted();
-    audio.setMuted(nextMuted);
-    audioToggleBtn.setAttribute('aria-pressed', String(!nextMuted));
-    audioToggleBtn.setAttribute('aria-label', nextMuted ? 'Включить звук' : 'Отключить звук');
-    audioIconOn.toggleAttribute('hidden', nextMuted);
-    audioIconOff.toggleAttribute('hidden', !nextMuted);
+    const m = !audio.isMuted();
+    audio.setMuted(m);
+    audioToggleBtn.setAttribute('aria-pressed', String(!m));
+    audioIconOn.toggleAttribute('hidden', m);
+    audioIconOff.toggleAttribute('hidden', !m);
   });
 
-  window.addEventListener('keydown', (evt) => {
-    if (evt.code === 'Space' && !entryOverlay.hidden) return;
-    if (evt.code === 'Space') {
-      evt.preventDefault();
+  // Desktop keyboard walking (WASD) + shortcuts!
+  const keys = new Set<string>();
+  window.addEventListener('keydown', (e) => {
+    keys.add(e.code);
+    if (!entryOverlay.hidden) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
       audio.unlock();
       physics.toggleRunPause();
-    } else if (evt.code === 'KeyR') {
-      audio.unlock();
+    } else if (e.code === 'KeyR') {
       physics.startRewind();
-    } else if (evt.code === 'KeyM') {
-      audioToggleBtn.click();
+    } else if (e.code === 'KeyF') {
+      const fl = physics.props.find((p) => p.kind === 'flashlight');
+      if (fl) physics.togglePropGadget(fl);
+    } else if (e.code === 'KeyQ') {
+      xrRig.setSpotMode('freeze');
+      syncHud();
+    } else if (e.code === 'KeyE') {
+      xrRig.setSpotMode('accelerate');
+      syncHud();
+    } else if (e.code === 'KeyZ') {
+      xrRig.setSpotMode('rewind');
+      syncHud();
     }
   });
+  window.addEventListener('keyup', (e) => keys.delete(e.code));
 
-  // Desktop / Mobile raycast pointer interaction (click holo panel, drag & throw physics props!)
+  // Desktop/Mobile pointer drag-and-throw + holo panel + transmitter clicks
   const pointer = new THREE.Vector2();
   const raycaster = new THREE.Raycaster();
   const dragPlane = new THREE.Plane();
   const dragIntersect = new THREE.Vector3();
   const dragOffset = new THREE.Vector3();
-  const pointerSamples: { pos: THREE.Vector3; time: number }[] = [];
-  let draggedProp: PhysicsProp | null = null;
-  let clockElapsed = 0;
+  const ptrSamples: { pos: THREE.Vector3; time: number }[] = [];
+  let dragged: PhysicsProp | null = null;
+  let elapsed = 0;
 
-  const updatePointerNdc = (evt: PointerEvent) => {
-    const rect = canvas.getBoundingClientRect();
-    pointer.x = ((evt.clientX - rect.left) / rect.width) * 2 - 1;
-    pointer.y = -((evt.clientY - rect.top) / rect.height) * 2 + 1;
+  const updatePointer = (e: PointerEvent) => {
+    const r = canvas.getBoundingClientRect();
+    pointer.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+    pointer.y = -((e.clientY - r.top) / r.height) * 2 + 1;
   };
 
-  canvas.addEventListener('pointerdown', (evt) => {
+  canvas.addEventListener('pointerdown', (e) => {
     if (!entryOverlay.hidden || xrRig.isPresenting()) return;
     audio.unlock();
-    updatePointerNdc(evt);
+    updatePointer(e);
     raycaster.setFromCamera(pointer, camera);
 
-    // 1. Check holographic difficulty panel first
-    const holoHits = raycaster.intersectObjects(holoPanel.buttonMeshes, false);
-    if (holoHits.length > 0) {
-      const action = holoPanel.getActionByMesh(holoHits[0].object);
-      if (action) {
-        handleHoloAction(action);
+    if (raycaster.intersectObjects(env.beaconButtonMeshes, false).length > 0) {
+      story.onBeaconPressed();
+      return;
+    }
+
+    const hHits = raycaster.intersectObjects(holoPanel.buttonMeshes, false);
+    if (hHits.length > 0) {
+      const act = holoPanel.getActionByMesh(hHits[0].object);
+      if (act) {
+        handleHoloAction(act);
         return;
       }
     }
 
-    // 2. Check dynamic physics objects
-    const propHits = raycaster.intersectObjects(physics.hitMeshes, false);
-    if (propHits.length > 0) {
-      const prop = physics.getPropByMesh(propHits[0].object);
-      if (prop) {
-        draggedProp = prop;
-        controls.enabled = false;
-        const camDir = new THREE.Vector3();
-        camera.getWorldDirection(camDir);
-        dragPlane.setFromNormalAndCoplanarPoint(camDir.negate(), prop.mesh.position);
-        if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
-          dragOffset.copy(prop.mesh.position).sub(dragIntersect);
-        } else {
-          dragOffset.set(0, 0, 0);
+    const pHits = raycaster.intersectObjects(physics.hitMeshes, false);
+    if (pHits.length > 0) {
+      const p = physics.getPropByMesh(pHits[0].object);
+      if (p) {
+        // Right-click on desktop casts Spot-Time Ray directly!
+        if (e.button === 2) {
+          physics.applySpotTime(p, xrRig.getSpotMode());
+          audio.playUiClick(true);
+          return;
         }
-        pointerSamples.length = 0;
-        pointerSamples.push({ pos: prop.mesh.position.clone(), time: clockElapsed });
-        physics.grabProp(prop, 'pointer');
-        audio.playThawShimmer();
-        canvas.setPointerCapture(evt.pointerId);
+        dragged = p;
+        controls.enabled = false;
+        const dir = new THREE.Vector3();
+        camera.getWorldDirection(dir);
+        dragPlane.setFromNormalAndCoplanarPoint(dir.negate(), p.mesh.position);
+        if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
+          dragOffset.copy(p.mesh.position).sub(dragIntersect);
+        }
+        ptrSamples.length = 0;
+        ptrSamples.push({ pos: p.mesh.position.clone(), time: elapsed });
+        physics.grabProp(p, 'pointer');
+        canvas.setPointerCapture(e.pointerId);
       }
     }
   });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  canvas.addEventListener('pointermove', (evt) => {
+  canvas.addEventListener('pointermove', (e) => {
     if (!entryOverlay.hidden || xrRig.isPresenting()) return;
-    updatePointerNdc(evt);
+    updatePointer(e);
     raycaster.setFromCamera(pointer, camera);
-
-    if (draggedProp) {
+    if (dragged) {
       if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
-        const nextPos = dragIntersect.add(dragOffset);
-        physics.moveGrabbedProp(draggedProp, nextPos);
-        pointerSamples.push({ pos: nextPos.clone(), time: clockElapsed });
-        while (pointerSamples.length > 0 && clockElapsed - pointerSamples[0].time > 0.16) {
-          pointerSamples.shift();
-        }
+        const np = dragIntersect.add(dragOffset);
+        physics.moveGrabbedProp(dragged, np);
+        ptrSamples.push({ pos: np.clone(), time: elapsed });
+        while (ptrSamples.length > 0 && elapsed - ptrSamples[0].time > 0.16) ptrSamples.shift();
       }
       return;
     }
-
-    // Hover feedback for holo panel buttons
-    const holoHits = raycaster.intersectObjects(holoPanel.buttonMeshes, false);
-    const hoveredAction = holoHits.length > 0 ? holoPanel.getActionByMesh(holoHits[0].object) : null;
-    holoPanel.setHoveredAction(hoveredAction);
-    if (hoveredAction) {
-      canvas.style.cursor = 'pointer';
-    } else {
-      const propHits = raycaster.intersectObjects(physics.hitMeshes, false);
-      canvas.style.cursor = propHits.length > 0 ? 'grab' : 'default';
-    }
+    const hh = raycaster.intersectObjects(holoPanel.buttonMeshes, false);
+    holoPanel.setHoveredAction(hh.length > 0 ? holoPanel.getActionByMesh(hh[0].object) : null);
   });
 
-  const endPointerDrag = () => {
-    if (!draggedProp) return;
+  const endDrag = () => {
+    if (!dragged) return;
     const vel = new THREE.Vector3();
-    if (pointerSamples.length >= 2) {
-      const last = pointerSamples[pointerSamples.length - 1];
-      const first = pointerSamples[0];
-      const dt = last.time - first.time;
-      if (dt > 0.015) {
-        vel.copy(last.pos).sub(first.pos).divideScalar(dt).multiplyScalar(0.85);
-      }
+    if (ptrSamples.length >= 2) {
+      const a = ptrSamples[0];
+      const b = ptrSamples[ptrSamples.length - 1];
+      const dt = b.time - a.time;
+      if (dt > 0.015) vel.copy(b.pos).sub(a.pos).divideScalar(dt).multiplyScalar(0.85);
     }
-    physics.releaseProp(draggedProp, vel);
-    draggedProp = null;
+    physics.releaseProp(dragged, vel);
+    dragged = null;
     controls.enabled = true;
-    canvas.style.cursor = 'default';
   };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
 
-  canvas.addEventListener('pointerup', endPointerDrag);
-  canvas.addEventListener('pointercancel', endPointerDrag);
-
-  // Resize handler
-  const onResize = () => {
+  window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
-  };
-  window.addEventListener('resize', onResize);
+  });
 
-  // Hide loading screen smoothly
   loadingOverlay.classList.add('is-hidden');
 
-  // Expose debug helper for automated screenshot verification
+  // Automated test/inspection hook
   window.__SILENCE_DEBUG__ = {
     setCamera: (pos, target) => {
       camera.position.set(pos[0], pos[1], pos[2]);
       controls.target.set(target[0], target[1], target[2]);
       controls.update();
     },
-    setTimeMode: (mode) => physics.setTimeMode(mode),
-    setDifficulty: (id) => physics.setDifficulty(id),
-    dismissOverlay: () => enterScreenMode(),
+    setTimeMode: (m) => physics.setTimeMode(m),
+    setDifficulty: (d) => physics.setDifficulty(d),
+    setGameMode: applyGameMode,
+    triggerAction: handleHoloAction,
+    dismissOverlay: enterScreenMode,
+    spawnChronoAt: (pos) => chrono.spawnDome(new THREE.Vector3(pos[0], pos[1], pos[2]), 3.5, 16),
     getState: () => ({
       mode: physics.getTimeMode(),
+      gameMode,
+      storyStage: story.getStage(),
+      ufoState: ufo.getState(),
+      aliensVisible: aliens.isAnyVisible(),
+      weather: weather.getMode(),
       remaining: Number(physics.getRemainingTime().toFixed(2)),
-      difficulty: physics.getDifficulty(),
       propCount: physics.props.length,
-      ufoPulse: Number(audio.getUfoPulseLevel().toFixed(3)),
+      domeCount: chrono.getDomes().length,
     }),
-    inspectPropPositions: () =>
-      physics.props.map((p) => ({
-        id: p.id,
-        pos: [
-          Number(p.mesh.position.x.toFixed(2)),
-          Number(p.mesh.position.y.toFixed(2)),
-          Number(p.mesh.position.z.toFixed(2)),
-        ],
-      })),
   };
 
-  // Animation loop (WebXR-compatible via renderer.setAnimationLoop)
-  let lastTimeMs = performance.now();
-  let lastHudSync = 0;
+  let lastMs = performance.now();
+  let lastHudMs = 0;
+  const fwd = new THREE.Vector3();
+  const rgt = new THREE.Vector3();
 
   renderer.setAnimationLoop((nowMs) => {
-    const delta = Math.min(0.05, Math.max(0.001, (nowMs - lastTimeMs) / 1000));
-    lastTimeMs = nowMs;
-    clockElapsed += delta;
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
+    lastMs = nowMs;
+    elapsed += dt;
 
-    if (!xrRig.isPresenting()) {
+    // Desktop WASD walkthrough
+    if (!xrRig.isPresenting() && entryOverlay.hidden) {
+      let fw = 0;
+      let st = 0;
+      if (keys.has('KeyW') || keys.has('ArrowUp')) fw += 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) fw -= 1;
+      if (keys.has('KeyD') || keys.has('ArrowRight')) st += 1;
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) st -= 1;
+      if (fw !== 0 || st !== 0) {
+        camera.getWorldDirection(fwd);
+        fwd.y = 0;
+        fwd.normalize();
+        rgt.crossVectors(fwd, THREE.Object3D.DEFAULT_UP).normalize();
+        const move = new THREE.Vector3()
+          .addScaledVector(fwd, fw)
+          .addScaledVector(rgt, st)
+          .normalize()
+          .multiplyScalar(3.6 * dt);
+        const nx = camera.position.x + move.x;
+        const nz = camera.position.z + move.z;
+        if (!env.isPositionBlocked(nx, nz, 0.35)) {
+          camera.position.x = nx;
+          camera.position.z = nz;
+          controls.target.x += move.x;
+          controls.target.z += move.z;
+        }
+      }
       controls.update();
     }
 
-    audio.update(delta, physics.getRemainingTime());
-    const ufoPulse = audio.getUfoPulseLevel();
+    const playerPos = xrRig.isPresenting() ? xrRig.getPlayerPosition() : camera.position;
+    const ufoDist = ufo.getDistanceTo(playerPos);
+    const ufoProx = THREE.MathUtils.clamp(1 - ufoDist / 85, 0.1, 1);
 
-    ufo.update(clockElapsed, delta, physics.getTimeMode(), ufoPulse);
-    environment.update(clockElapsed, delta, physics.getTimeMode(), ufoPulse);
-    holoPanel.update(clockElapsed);
+    audio.update(dt, physics.getRemainingTime(), ufoProx);
+    const pulse = audio.getUfoPulseLevel();
+    const tMode = physics.getTimeMode();
 
-    xrRig.update(clockElapsed, delta, ufoPulse);
-    physics.update(delta, clockElapsed);
+    ufo.update(elapsed, dt, tMode, playerPos, pulse);
+    const scanInfo = ufo.getScanInfo();
+    const scanProx = scanInfo.active ? THREE.MathUtils.clamp(1 - scanInfo.target.distanceTo(playerPos) / 14, 0, 1) : 0;
 
-    watch.updateDisplay(physics.getRemainingTime(), physics.getTimeLimit(), physics.getTimeMode());
+    chrono.update(elapsed, dt);
+    const domes = chrono.getDomes();
 
-    // Modulate cool overhead energy light slightly with UFO heartbeat
-    beamBounceLight.intensity = 10 + ufoPulse * 11;
+    story.update(dt, tMode, showSubtitle);
+    if (activeSub) {
+      activeSub.ttl -= dt;
+      if (activeSub.ttl <= 0) showSubtitle(null);
+    }
 
-    if (nowMs - lastHudSync > 70) {
-      lastHudSync = nowMs;
-      syncHudFn();
+    env.update(elapsed, dt, tMode, pulse);
+    weather.update(dt, playerPos, tMode, domes, env.walkableZones);
+    aliens.update(elapsed, dt, tMode, playerPos, domes);
+    cloth.update(elapsed, dt, tMode, scanInfo.downwashStrength, domes, env.sampleGroundHeight);
+    fx.update(dt, tMode, domes);
+    physics.update(dt, elapsed, domes);
+    water.update(dt, physics.getWaterEmitters(), tMode, domes, env.sampleGroundHeight);
+    holoPanel.update(elapsed);
+    xrRig.update(elapsed, dt, pulse, scanProx);
+    watch.updateDisplay(physics.getRemainingTime(), physics.getTimeLimit(), tMode, xrRig.getSpotMode());
+
+    if (nowMs - lastHudMs > 80) {
+      lastHudMs = nowMs;
+      syncHud();
     }
 
     renderer.render(scene, camera);
   });
 
   window.addEventListener('beforeunload', () => {
-    window.removeEventListener('resize', onResize);
     xrRig.dispose();
     physics.dispose();
+    chrono.dispose();
+    fx.dispose();
+    cloth.dispose();
+    water.dispose();
+    weather.dispose();
+    aliens.dispose();
+    ufo.dispose();
     holoPanel.dispose();
     watch.dispose();
-    ufo.dispose();
-    environment.dispose();
+    env.dispose();
     audio.dispose();
     renderer.dispose();
   });

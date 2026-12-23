@@ -1,286 +1,227 @@
 import * as THREE from 'three';
-import { DIFFICULTIES, type DifficultyId, type TimeMode } from './types';
+import { DIFFICULTIES, type DifficultyId, type GameMode, type SandboxAction, type TimeMode, type WeatherMode } from './types';
 
-export type HoloButtonAction = DifficultyId | 'toggle_time' | 'rewind';
+export type HoloAction = DifficultyId | SandboxAction | 'mode_story' | 'mode_sandbox' | 'toggle_time' | 'rewind';
 
-interface HoloButtonMesh {
-  action: HoloButtonAction;
+interface HitBtn {
+  action: HoloAction;
   mesh: THREE.Mesh;
-  baseZ: number;
-  hovered: boolean;
 }
 
 export interface HoloPanelHandle {
   group: THREE.Group;
   buttonMeshes: THREE.Mesh[];
-  getActionByMesh: (obj: THREE.Object3D) => HoloButtonAction | null;
-  setHoveredAction: (action: HoloButtonAction | null) => void;
-  updateState: (difficulty: DifficultyId, timeMode: TimeMode) => void;
+  getActionByMesh: (obj: THREE.Object3D) => HoloAction | null;
+  setHoveredAction: (action: HoloAction | null) => void;
+  updateState: (gameMode: GameMode, difficulty: DifficultyId, timeMode: TimeMode, weather: WeatherMode) => void;
   update: (elapsed: number) => void;
   dispose: () => void;
 }
 
-const CANVAS_W = 640;
-const CANVAS_H = 540;
+const CW = 700;
+const CH = 620;
 
-export function createHoloDifficultyPanel(): HoloPanelHandle {
+export function createHoloPanel(): HoloPanelHandle {
   const group = new THREE.Group();
-  group.name = 'holographic_difficulty_panel';
+  group.name = 'holo_command_panel';
+  group.position.set(-1.95, 0, -2.05);
+  group.lookAt(0, 0, 0.4);
 
-  // Pedestal placement front-left, tilted toward player at (0, 1.5, 0)
-  group.position.set(-1.72, 0, -2.05);
-  group.lookAt(0, 0, 0.35);
+  const standMat = new THREE.MeshStandardMaterial({ color: '#1b2026', roughness: 0.45, metalness: 0.85 });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.36, 0.08, 12), standMat);
+  base.position.y = 0.04;
+  group.add(base);
+  const pole = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.94, 0.12), standMat);
+  pole.position.y = 0.52;
+  group.add(pole);
 
-  const metalMat = new THREE.MeshStandardMaterial({
-    color: '#1b2432',
-    roughness: 0.42,
-    metalness: 0.85,
-  });
+  const pivot = new THREE.Group();
+  pivot.position.set(0, 1.28, 0.05);
+  pivot.rotation.x = -0.14;
+  group.add(pivot);
 
-  // Heavy deck pedestal
-  const basePlate = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.08, 12), metalMat);
-  basePlate.position.y = 0.04;
-  basePlate.castShadow = true;
-  basePlate.receiveShadow = true;
-  group.add(basePlate);
-
-  const stem = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.92, 0.14), metalMat);
-  stem.position.y = 0.52;
-  stem.castShadow = true;
-  group.add(stem);
-
-  // Floating angled holographic console head
-  const panelPivot = new THREE.Group();
-  panelPivot.position.set(0, 1.24, 0.06);
-  panelPivot.rotation.x = -0.18;
-  group.add(panelPivot);
-
-  // Emitter bar
-  const emitter = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.045, 0.08), metalMat);
-  emitter.position.set(0, -0.39, -0.02);
-  panelPivot.add(emitter);
-
-  // Dynamic high-contrast hologram canvas
   const canvas = document.createElement('canvas');
-  canvas.width = CANVAS_W;
-  canvas.height = CANVAS_H;
+  canvas.width = CW;
+  canvas.height = CH;
   const ctx = canvas.getContext('2d')!;
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
 
-  const panelW = 1.02;
-  const panelH = 0.86;
-  const screenMat = new THREE.MeshBasicMaterial({
-    map: texture,
-    transparent: true,
-    opacity: 0.96,
-    side: THREE.DoubleSide,
-  });
-  const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(panelW, panelH), screenMat);
-  panelPivot.add(screenMesh);
-
-  // Back frame border rim
-  const backRim = new THREE.Mesh(
-    new THREE.BoxGeometry(panelW + 0.04, panelH + 0.04, 0.015),
-    new THREE.MeshBasicMaterial({ color: '#0d2233', transparent: true, opacity: 0.55 }),
+  const PW = 1.16;
+  const PH = 1.03;
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(PW, PH),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.95, side: THREE.DoubleSide }),
   );
-  backRim.position.z = -0.014;
-  panelPivot.add(backRim);
+  pivot.add(screen);
 
-  // Invisible slightly raised raycast/poke slabs aligned accurately with canvas buttons
-  const buttons: HoloButtonMesh[] = [];
-  const makeButtonHitbox = (
-    action: HoloButtonAction,
-    cx: number,
-    cy: number,
-    bw: number,
-    bh: number,
-  ): THREE.Mesh => {
-    const mat = new THREE.MeshBasicMaterial({
-      color: '#7fd4ff',
-      transparent: true,
-      opacity: 0.0,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, 0.04), mat);
-    mesh.position.set(cx, cy, 0.02);
-    mesh.userData.holoAction = action;
-    panelPivot.add(mesh);
-    buttons.push({ action, mesh, baseZ: 0.02, hovered: false });
-    return mesh;
+  const hitBtns: HitBtn[] = [];
+  const buttonMeshes: THREE.Mesh[] = [];
+  const addHit = (action: HoloAction, px: number, py: number, w: number, h: number) => {
+    const cx = (px / CW - 0.5) * PW;
+    const cy = (0.5 - py / CH) * PH;
+    const m = new THREE.Mesh(
+      new THREE.BoxGeometry((w / CW) * PW, (h / CH) * PH, 0.04),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+    );
+    m.position.set(cx, cy, 0.02);
+    m.userData.holoAction = action;
+    pivot.add(m);
+    hitBtns.push({ action, mesh: m });
+    buttonMeshes.push(m);
   };
 
-  // Convert canvas normalized coords into local PlaneGeometry coords
-  const cxToX = (px: number) => (px / CANVAS_W - 0.5) * panelW;
-  const cyToY = (py: number) => (0.5 - py / CANVAS_H) * panelH;
-  const pw = (px: number) => (px / CANVAS_W) * panelW;
-  const ph = (py: number) => (py / CANVAS_H) * panelH;
-
-  const buttonMeshes: THREE.Mesh[] = [
-    makeButtonHitbox('story', cxToX(320), cyToY(146), pw(540), ph(74)),
-    makeButtonHitbox('realism', cxToX(320), cyToY(234), pw(540), ph(74)),
-    makeButtonHitbox('hardcore', cxToX(320), cyToY(322), pw(540), ph(74)),
-    makeButtonHitbox('toggle_time', cxToX(185), cyToY(418), pw(262), ph(62)),
-    makeButtonHitbox('rewind', cxToX(455), cyToY(418), pw(262), ph(62)),
+  // Mode toggle tabs
+  addHit('mode_story', 185, 56, 310, 52);
+  addHit('mode_sandbox', 515, 56, 310, 52);
+  // Difficulty row
+  addHit('story', 130, 126, 200, 48);
+  addHit('realism', 350, 126, 200, 48);
+  addHit('hardcore', 570, 126, 200, 48);
+  // Sandbox Spawner grid (2 rows x 4 cols)
+  const spawners: [HoloAction, string][] = [
+    ['spawn_water', 'ВОДА'],
+    ['spawn_cloth', 'ТРЯПКА'],
+    ['spawn_soft', 'МЯГКОЕ'],
+    ['spawn_glass', 'СТЕКЛО'],
+    ['spawn_extinguisher', 'ОГНЕТУШ.'],
+    ['spawn_flashlight', 'ФОНАРИК'],
+    ['spawn_flare', 'ШАШКА'],
+    ['spawn_chrono', 'ХРОНО'],
   ];
+  for (let i = 0; i < spawners.length; i++) {
+    const col = i % 4;
+    const row = Math.floor(i / 4);
+    addHit(spawners[i][0], 112 + col * 158, 224 + row * 68, 146, 54);
+  }
+  // Event triggers row
+  addHit('event_flyover', 120, 386, 178, 52);
+  addHit('event_aliens', 306, 386, 178, 52);
+  addHit('event_scan', 492, 386, 178, 52);
+  addHit('toggle_weather', 628, 386, 86, 52);
+  // Time controls + clear
+  addHit('toggle_time', 150, 474, 210, 56);
+  addHit('rewind', 376, 474, 210, 56);
+  addHit('clear_spawned', 578, 474, 168, 56);
 
-  let curDifficulty: DifficultyId = 'realism';
-  let curMode: TimeMode = 'frozen';
-  let hoveredAction: HoloButtonAction | null = null;
+  let curMode: GameMode = 'sandbox';
+  let curDiff: DifficultyId = 'realism';
+  let curTime: TimeMode = 'frozen';
+  let curWeather: WeatherMode = 'storm';
+  let hovered: HoloAction | null = null;
 
-  const drawRoundRect = (x: number, y: number, w: number, h: number, r: number) => {
+  const drawBtn = (
+    cx: number,
+    cy: number,
+    w: number,
+    h: number,
+    label: string,
+    active: boolean,
+    isHover: boolean,
+    accent = '#9dc4de',
+  ) => {
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
+    ctx.roundRect(cx - w / 2, cy - h / 2, w, h, 9);
+    ctx.fillStyle = active ? 'rgba(130,175,205,0.28)' : isHover ? 'rgba(160,195,220,0.16)' : 'rgba(20,26,34,0.82)';
+    ctx.fill();
+    ctx.lineWidth = active || isHover ? 2.4 : 1.2;
+    ctx.strokeStyle = active ? accent : isHover ? '#d8e8f5' : 'rgba(155,178,198,0.26)';
+    ctx.stroke();
+
+    ctx.fillStyle = active ? '#f5f8fc' : '#c6d2dc';
+    ctx.font = '700 18px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, cx, cy + 6);
   };
 
   const redraw = () => {
-    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-
-    // Translucent dark obsidian hologram backing
-    drawRoundRect(8, 8, CANVAS_W - 16, CANVAS_H - 16, 22);
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
-    bgGrad.addColorStop(0, 'rgba(8, 22, 38, 0.90)');
-    bgGrad.addColorStop(1, 'rgba(5, 13, 24, 0.94)');
-    ctx.fillStyle = bgGrad;
+    ctx.clearRect(0, 0, CW, CH);
+    ctx.beginPath();
+    ctx.roundRect(8, 8, CW - 16, CH - 16, 18);
+    ctx.fillStyle = 'rgba(10, 14, 19, 0.9)';
     ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = 'rgba(116, 212, 255, 0.58)';
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(145, 175, 198, 0.42)';
     ctx.stroke();
 
-    // Header
-    ctx.fillStyle = '#7fd4ff';
-    ctx.font = '700 22px ui-monospace, SFMono-Regular, monospace';
+    drawBtn(185, 56, 310, 52, 'СЮЖЕТ: КОНТАКТ', curMode === 'story', hovered === 'mode_story', '#e8a24a');
+    drawBtn(515, 56, 310, 52, 'ПЕСОЧНИЦА', curMode === 'sandbox', hovered === 'mode_sandbox', '#9dc4de');
+
+    drawBtn(130, 126, 200, 48, 'СЮЖЕТ', curDiff === 'story', hovered === 'story', DIFFICULTIES.story.accentHex);
+    drawBtn(350, 126, 200, 48, 'РЕАЛИЗМ', curDiff === 'realism', hovered === 'realism', DIFFICULTIES.realism.accentHex);
+    drawBtn(570, 126, 200, 48, 'ХАРДКОР', curDiff === 'hardcore', hovered === 'hardcore', DIFFICULTIES.hardcore.accentHex);
+
+    ctx.fillStyle = 'rgba(180,198,212,0.72)';
+    ctx.font = '600 14px ui-monospace, monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('РЕЖИМ СЛОЖНОСТИ', CANVAS_W / 2, 56);
+    ctx.fillText('СПАВНЕР ПРЕДМЕТОВ', CW / 2, 178);
 
-    ctx.fillStyle = 'rgba(170, 205, 230, 0.72)';
-    ctx.font = '500 17px system-ui, -apple-system, sans-serif';
-    ctx.fillText('Выбери лучом или коснись рукой', CANVAS_W / 2, 84);
-
-    // Difficulty slabs
-    const ids: DifficultyId[] = ['story', 'realism', 'hardcore'];
-    const rowY = [109, 197, 285];
-    for (let i = 0; i < ids.length; i++) {
-      const id = ids[i];
-      const cfg = DIFFICULTIES[id];
-      const selected = curDifficulty === id;
-      const hovered = hoveredAction === id;
-
-      drawRoundRect(50, rowY[i], 540, 74, 14);
-      ctx.fillStyle = selected
-        ? 'rgba(55, 165, 220, 0.34)'
-        : hovered
-          ? 'rgba(120, 200, 245, 0.16)'
-          : 'rgba(255, 255, 255, 0.045)';
-      ctx.fill();
-      ctx.lineWidth = selected ? 3 : 1.5;
-      ctx.strokeStyle = selected
-        ? cfg.accentHex
-        : hovered
-          ? 'rgba(180, 232, 255, 0.7)'
-          : 'rgba(130, 180, 215, 0.28)';
-      ctx.stroke();
-
-      // Active accent pip
-      if (selected) {
-        ctx.fillStyle = cfg.accentHex;
-        ctx.beginPath();
-        ctx.arc(82, rowY[i] + 37, 8, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      ctx.textAlign = 'left';
-      ctx.fillStyle = selected ? '#f4fbff' : '#c8d8e8';
-      ctx.font = '700 26px system-ui, -apple-system, sans-serif';
-      ctx.fillText(cfg.label, 108, rowY[i] + 34);
-
-      ctx.fillStyle = selected ? cfg.accentHex : 'rgba(160, 188, 212, 0.85)';
-      ctx.font = '500 18px system-ui, -apple-system, sans-serif';
-      ctx.fillText(cfg.subtitle, 108, rowY[i] + 58);
-
-      ctx.textAlign = 'right';
-      ctx.fillStyle = 'rgba(215, 235, 252, 0.82)';
-      ctx.font = '600 20px ui-monospace, monospace';
-      ctx.fillText(`${cfg.timeLimit} с`, 566, rowY[i] + 45);
+    for (let i = 0; i < spawners.length; i++) {
+      const col = i % 4;
+      const row = Math.floor(i / 4);
+      drawBtn(112 + col * 158, 224 + row * 68, 146, 54, spawners[i][1], false, hovered === spawners[i][0]);
     }
 
-    // Secondary action row (Run/Pause + Rewind directly on console too!)
-    const drawActionBtn = (x: number, y: number, w: number, h: number, label: string, activeCol: string, isHover: boolean) => {
-      drawRoundRect(x, y, w, h, 12);
-      ctx.fillStyle = isHover ? 'rgba(127, 212, 255, 0.24)' : 'rgba(12, 30, 48, 0.85)';
-      ctx.fill();
-      ctx.lineWidth = isHover ? 2.5 : 1.6;
-      ctx.strokeStyle = activeCol;
-      ctx.stroke();
+    ctx.fillStyle = 'rgba(180,198,212,0.72)';
+    ctx.fillText('СОБЫТИЯ И ПОГОДА', CW / 2, 344);
 
-      ctx.textAlign = 'center';
-      ctx.fillStyle = activeCol;
-      ctx.font = '700 22px system-ui, -apple-system, sans-serif';
-      ctx.fillText(label, x + w / 2, y + 39);
-    };
+    drawBtn(120, 386, 178, 52, 'ПРОЛЁТ НЛО', false, hovered === 'event_flyover', '#d9a157');
+    drawBtn(306, 386, 178, 52, 'ПРИШЕЛЬЦЫ', false, hovered === 'event_aliens', '#d9a157');
+    drawBtn(492, 386, 178, 52, 'ЛУЧ СКАН', false, hovered === 'event_scan', '#d9a157');
+    drawBtn(628, 386, 86, 52, curWeather === 'storm' ? 'ЛИВЕНЬ' : 'ШТИЛЬ', true, hovered === 'toggle_weather');
 
-    const playLabel = curMode === 'running' ? 'ЗАМОРОЗИТЬ' : 'ЗАПУСТИТЬ';
-    const playCol = curMode === 'running' ? '#ff968f' : '#7fd4ff';
-    drawActionBtn(54, 387, 262, 62, playLabel, playCol, hoveredAction === 'toggle_time');
-    drawActionBtn(324, 387, 262, 62, 'ПЕРЕМОТАТЬ', '#f2a944', hoveredAction === 'rewind');
+    drawBtn(
+      150,
+      474,
+      210,
+      56,
+      curTime === 'running' ? 'ЗАМОРОЗИТЬ' : 'ЗАПУСТИТЬ',
+      curTime === 'running',
+      hovered === 'toggle_time',
+      '#e2776b',
+    );
+    drawBtn(376, 474, 210, 56, 'ПЕРЕМОТАТЬ', false, hovered === 'rewind', '#e8a24a');
+    drawBtn(578, 474, 168, 56, 'ОЧИСТИТЬ', false, hovered === 'clear_spawned', '#b4bcc4');
 
-    // Bottom hint line
-    ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(170, 200, 224, 0.72)';
-    ctx.font = '500 16px ui-monospace, monospace';
-    ctx.fillText('A/X: Пуск/Пауза · B/Y: Перемотка · Grip/Trigger: Захват', CANVAS_W / 2, 496);
+    ctx.fillStyle = 'rgba(170,188,205,0.72)';
+    ctx.font = '500 14px ui-monospace, monospace';
+    ctx.fillText('Стик Л: Ходьба · Стик П: Поворот/Телепорт · A/X: Пауза · B/Y: Отмотка', CW / 2, 548);
+    ctx.fillText('Q/E/Z (или клик стика): Точечный луч (Заморозка / Ускор. / Починка)', CW / 2, 578);
 
-    // Subtle scanline overlay
-    ctx.fillStyle = 'rgba(150, 220, 255, 0.03)';
-    for (let y = 16; y < CANVAS_H - 16; y += 6) {
-      ctx.fillRect(14, y, CANVAS_W - 28, 2);
-    }
-
-    texture.needsUpdate = true;
+    tex.needsUpdate = true;
   };
 
   redraw();
 
-  const updateState = (difficulty: DifficultyId, timeMode: TimeMode) => {
-    if (difficulty === curDifficulty && timeMode === curMode) return;
-    curDifficulty = difficulty;
-    curMode = timeMode;
-    redraw();
+  return {
+    group,
+    buttonMeshes,
+    getActionByMesh: (obj) => (obj.userData.holoAction as HoloAction | undefined) ?? null,
+    setHoveredAction: (a) => {
+      if (a === hovered) return;
+      hovered = a;
+      redraw();
+    },
+    updateState: (mode, diff, time, weather) => {
+      if (mode === curMode && diff === curDiff && time === curTime && weather === curWeather) return;
+      curMode = mode;
+      curDiff = diff;
+      curTime = time;
+      curWeather = weather;
+      redraw();
+    },
+    update: (elapsed) => {
+      pivot.position.y = 1.28 + Math.sin(elapsed * 1.2) * 0.008;
+    },
+    dispose: () => {
+      tex.dispose();
+      group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          (obj.material as THREE.Material).dispose();
+        }
+      });
+    },
   };
-
-  const setHoveredAction = (action: HoloButtonAction | null) => {
-    if (action === hoveredAction) return;
-    hoveredAction = action;
-    for (const b of buttons) {
-      b.hovered = b.action === action;
-    }
-    redraw();
-  };
-
-  const getActionByMesh = (obj: THREE.Object3D): HoloButtonAction | null => {
-    return (obj.userData.holoAction as HoloButtonAction | undefined) ?? null;
-  };
-
-  const update = (elapsed: number) => {
-    // Gentle holographic breathing bob
-    panelPivot.position.y = 1.24 + Math.sin(elapsed * 1.45) * 0.012;
-    for (const b of buttons) {
-      const targetZ = b.hovered ? b.baseZ + 0.025 : b.baseZ;
-      b.mesh.position.z = THREE.MathUtils.lerp(b.mesh.position.z, targetZ, 0.25);
-    }
-  };
-
-  const dispose = () => {
-    texture.dispose();
-    group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const m of mats) m.dispose();
-      }
-    });
-  };
-
-  return { group, buttonMeshes, getActionByMesh, setHoveredAction, updateState, update, dispose };
 }
